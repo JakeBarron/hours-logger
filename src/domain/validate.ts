@@ -1,0 +1,99 @@
+// Slot validators (tech-spec §5.4): the deterministic gate between the LLM's
+// proposal and the state machine. Invalid slots are DROPPED, never errored —
+// decide() simply re-asks for whatever is still missing (invariant 4).
+
+import type {
+  Competency,
+  Draft,
+  Interpretation,
+  LineItem,
+  MissingSlot,
+  ProposedLineItem,
+  ValidatedSlots,
+} from "./types.js";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const LOOKBACK_DAYS = 14;
+const MAX_HOURS = 16;
+
+// ── validateSlots: drop anything unreal from the LLM's proposal ──
+
+export function validateSlots(
+  slots: Interpretation["slots"],
+  competencies: Competency[],
+  timezone: string, // accepted for §4 signature fidelity; unused — see validWorkDate
+  now: number,
+): ValidatedSlots {
+  const known = new Set(competencies.map((c) => c.id));
+
+  const lineItems: ProposedLineItem[] = [];
+  for (const item of slots.lineItems ?? []) {
+    // A null competencyId is a legitimate untargeted correction ("make it 6"):
+    // it passes through for decide() to disambiguate. Unknown ids are dropped.
+    if (item.competencyId !== null && !known.has(item.competencyId)) continue;
+    if (item.hours === null) {
+      lineItems.push({ competencyId: item.competencyId, hours: null }); // pending
+      continue;
+    }
+    // Round to quarter-hour FIRST, then bounds-check: 16.1 rounds into range; 16.2 doesn't.
+    const hours = Math.round(item.hours * 4) / 4;
+    if (hours <= 0 || hours > MAX_HOURS) continue;
+    lineItems.push({ competencyId: item.competencyId, hours });
+  }
+
+  const workDate = validWorkDate(slots.workDate, now);
+  return workDate === undefined ? { lineItems } : { lineItems, workDate };
+}
+
+// Plain UTC-day comparison — a deliberate simplicity tradeoff over a real tz
+// library; the timezone parameter waits on a tz-aware implementation.
+function validWorkDate(raw: string | undefined, now: number): string | undefined {
+  if (raw === undefined) return undefined;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (match === null) return undefined;
+  const [, y, m, d] = match;
+  const day = Date.UTC(Number(y), Number(m) - 1, Number(d));
+  // Date.UTC rolls impossible dates over (Feb 30 → Mar 2); reject those.
+  const roundTrip = new Date(day);
+  if (roundTrip.getUTCMonth() + 1 !== Number(m) || roundTrip.getUTCDate() !== Number(d)) {
+    return undefined;
+  }
+  const today = Math.floor(now / DAY_MS) * DAY_MS;
+  if (day > today) return undefined; // future
+  if (today - day > LOOKBACK_DAYS * DAY_MS) return undefined; // beyond the lookback
+  return raw;
+}
+
+// ── applySlots: pure replace-by-competencyId merge (corrections replace, §5.4) ──
+
+export function applySlots(draft: Draft, slots: ValidatedSlots): Draft {
+  const lineItems: LineItem[] = draft.lineItems.map((item) => ({ ...item }));
+  for (const proposed of slots.lineItems) {
+    if (proposed.competencyId === null) {
+      // Untargeted hours ("actually make it 6") are unambiguous only when the
+      // draft has exactly one line item; otherwise skip — decide() still sees
+      // the slot in ValidatedSlots and asks which item was meant. An untargeted
+      // item with null hours carries no information and must never erase known hours.
+      if (proposed.hours !== null && lineItems.length === 1) {
+        lineItems[0] = { ...lineItems[0], hours: proposed.hours };
+      }
+      continue;
+    }
+    const next = { competencyId: proposed.competencyId, hours: proposed.hours };
+    const i = lineItems.findIndex((item) => item.competencyId === proposed.competencyId);
+    if (i === -1) lineItems.push(next);
+    else lineItems[i] = next;
+  }
+  const workDate = slots.workDate ?? draft.workDate;
+  return workDate === undefined ? { lineItems } : { lineItems, workDate };
+}
+
+// ── missingSlots: what decide() still has to ask for, in priority order (§5.3) ──
+
+export function missingSlots(draft: Draft): MissingSlot[] {
+  const missing: MissingSlot[] = [];
+  if (draft.lineItems.some((item) => item.hours === null)) missing.push("hours");
+  if (draft.lineItems.length === 0) missing.push("competency");
+  if (draft.workDate === undefined) missing.push("workDate");
+  return missing;
+}
