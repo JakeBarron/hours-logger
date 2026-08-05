@@ -90,12 +90,13 @@ src/
                 derive from it, so adding handlers won't touch the router.   (empty)
   adapters/     Implementations of the five interfaces the engine depends on:
     llm/          the interpreter — the only non-deterministic component     (empty)
-    memory/       in-memory implementations for local runs, demos, tests     (empty)
+    memory/       in-memory implementations for local runs, demos, tests
   local/        The interactive CLI demo — the whole flow in one process.    (empty)
-  config/       Seed data for local runs: demo apprentice + competencies.    (empty)
+  config/       Seed data for local runs: demo apprentice + competencies.
 
 test/
   domain/       Table-driven tests for the state machine and validator.
+  adapters/     Contract tests the Firestore/Twilio versions must also pass.
   engine/       Lifecycle tests using the in-memory adapters.               (empty)
   fixtures/     Golden dataset: (context, message) → expected interpretation. (empty)
 
