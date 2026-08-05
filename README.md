@@ -21,7 +21,7 @@ System:      Panel wiring — how many hours?
 Apprentice:  8
 System:      What date is this for?
 Apprentice:  yesterday
-System:      Confirm: 8 hours, Panel wiring, Sunday July 26. Reply YES to submit.
+System:      Confirm: 8 hours, Panel wiring, Sunday, July 26. Reply YES to submit.
 Apprentice:  YES
 System:      ✓ Submitted for approval. Your supervisor will be notified.
 ```

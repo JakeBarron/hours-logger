@@ -86,18 +86,11 @@ function utcDayOf(iso: string): number | undefined {
 
 export function applySlots(draft: Draft, slots: ValidatedSlots): Draft {
   const lineItems: LineItem[] = draft.lineItems.map((item) => ({ ...item }));
+
+  // Targeted items merge first so the untargeted rule below sees the final
+  // list — the outcome must not depend on the order items arrived in.
   for (const proposed of slots.lineItems) {
-    if (proposed.competencyId === null) {
-      // Untargeted hours ("actually make it 6") are unambiguous only when the
-      // draft has exactly one line item; otherwise skip — decide() still sees
-      // the slot in ValidatedSlots and asks which item was meant (rule R10).
-      // An untargeted item with null hours carries no information and must
-      // never erase known hours.
-      if (proposed.hours !== null && lineItems.length === 1) {
-        lineItems[0] = { ...lineItems[0], hours: proposed.hours };
-      }
-      continue;
-    }
+    if (proposed.competencyId === null) continue;
     const i = lineItems.findIndex((item) => item.competencyId === proposed.competencyId);
     if (i === -1) {
       lineItems.push({ competencyId: proposed.competencyId, hours: proposed.hours });
@@ -107,8 +100,33 @@ export function applySlots(draft: Draft, slots: ValidatedSlots): Draft {
       lineItems[i] = { competencyId: proposed.competencyId, hours: proposed.hours };
     }
   }
+
+  // Untargeted hours ("actually make it 6") are unambiguous only when exactly
+  // one line item exists; otherwise skip — decide() sees the same ambiguity via
+  // untargetedIsAmbiguous and asks which item was meant (rule R10). An
+  // untargeted item with null hours carries no information and never erases.
+  for (const proposed of slots.lineItems) {
+    if (proposed.competencyId !== null) continue;
+    if (proposed.hours !== null && lineItems.length === 1) {
+      lineItems[0] = { ...lineItems[0], hours: proposed.hours };
+    }
+  }
+
   const workDate = slots.workDate ?? draft.workDate;
   return workDate === undefined ? { lineItems } : { lineItems, workDate };
+}
+
+// The single source of truth for R10's trigger: true exactly when applySlots
+// will skip an untargeted item because, after this batch's targeted merges,
+// more than one line item exists. decide() must ask "which?" iff this is true —
+// two guards that drift apart let corrections vanish with no question asked.
+export function untargetedIsAmbiguous(draft: Draft, slots: ValidatedSlots): boolean {
+  if (!slots.lineItems.some((item) => item.competencyId === null)) return false;
+  const ids = new Set(draft.lineItems.map((item) => item.competencyId));
+  for (const proposed of slots.lineItems) {
+    if (proposed.competencyId !== null) ids.add(proposed.competencyId);
+  }
+  return ids.size > 1;
 }
 
 // ── missingSlots: what decide() still has to ask for, in priority order (§5.3) ──

@@ -14,7 +14,7 @@ import type {
   ValidatedSlots,
 } from "./types.js";
 import { freshConversation } from "./types.js";
-import { applySlots, missingSlots } from "./validate.js";
+import { applySlots, missingSlots, untargetedIsAmbiguous } from "./validate.js";
 
 export function decide(
   convo: Conversation,
@@ -25,9 +25,12 @@ export function decide(
 ): Outcome {
   const { intent } = interp;
 
-  // R1: cancel/restart from anywhere wipes the draft and starts over.
+  // R1: cancel/restart from anywhere wipes the draft and starts over. After a
+  // submission the copy must not imply anything was cancelled — the write
+  // already happened and stands.
   if (intent === "cancel" || intent === "restart") {
-    return { next: freshConversation(convo.apprenticeId, now), reply: CANCELLED };
+    const reply = convo.status === "submitted" ? NOTHING_TO_CANCEL : CANCELLED;
+    return { next: freshConversation(convo.apprenticeId, now), reply };
   }
 
   // R2: help never changes state — contextual guidance for wherever the user is.
@@ -41,16 +44,27 @@ export function decide(
     return { next: freshConversation(convo.apprenticeId, now), reply: ALREADY_SUBMITTED };
   }
 
-  // R10 (checked before any merge): an untargeted correction against a
-  // multi-item draft is ambiguous — applySlots skips it; ask which was meant.
-  const untargeted = slots.lineItems.some((item) => item.competencyId === null);
-  if (untargeted && convo.draft.lineItems.length > 1) {
-    return { next: engage(convo), reply: askWhich(convo.draft, competencies) };
+  // R10: an untargeted correction that applySlots will skip is ambiguous —
+  // merge everything else that arrived with it (a workDate, targeted items),
+  // then ask which item was meant. untargetedIsAmbiguous is the same rule
+  // applySlots uses, so the two can never disagree about what was skipped.
+  if (untargetedIsAmbiguous(convo.draft, slots)) {
+    const draft = applySlots(convo.draft, slots);
+    // In confirming, any content merge invalidates the shown confirmation —
+    // bump the revision so a later YES submits under a fresh idempotency key.
+    const draftRevision = convo.draftRevision + (convo.status === "confirming" ? 1 : 0);
+    return {
+      next: engage({ ...convo, draft, draftRevision }),
+      reply: askWhich(draft, competencies),
+    };
   }
 
   if (convo.status === "confirming") {
     // R5: only an explicit confirm in confirming triggers the write —
-    // the compliance guarantee (invariant 5).
+    // the compliance guarantee (invariant 5). Slots arriving alongside the
+    // confirm are deliberately ignored: what is written is byte-for-byte what
+    // the last confirmation displayed and the user affirmed, never data that
+    // rode in with the YES.
     if (intent === "confirm") {
       // Defensive guard, unreachable via the R4 gate: never submit an
       // incomplete draft — fall back to gathering and ask instead.
@@ -64,7 +78,11 @@ export function decide(
       return { next: { ...convo, status: "submitted" }, reply: SUBMITTED, sideEffect: "submit" };
     }
     // R6: a correction merges and bumps the revision (fresh idempotency key);
-    // if it left a slot missing, return to gathering and ask for it.
+    // if it left a slot missing, return to gathering and ask for it. When the
+    // validator dropped everything the user proposed (e.g. "make it 20 hours"),
+    // this re-renders an unchanged confirmation — acceptable because YES always
+    // attaches to what is displayed, so the user can never affirm data they
+    // didn't see (invariant 4's drop-and-re-ask, degraded to drop-and-re-show).
     if (intent === "correct_info") {
       const draft = applySlots(convo.draft, slots);
       const next = { ...convo, draft, draftRevision: convo.draftRevision + 1 };
@@ -111,6 +129,8 @@ function engage(convo: Conversation): Conversation {
 // ── Reply copy — kept here beside the machine, in one place ──
 
 const CANCELLED = "Okay, starting over. Text me your hours whenever you're ready.";
+const NOTHING_TO_CANCEL =
+  "Nothing to cancel — your last entry was already submitted ✓. Text me new hours any time.";
 const ALREADY_SUBMITTED =
   "That entry was already submitted ✓ — starting a new one. What hours would you like to log?";
 const SUBMITTED = "✓ Submitted for approval. Your supervisor will be notified.";
@@ -147,7 +167,8 @@ function renderConfirmation(draft: Draft, competencies: Competency[]): string {
   return `Confirm: ${items}, ${humanDate(draft.workDate ?? "")}. Reply YES to submit.`;
 }
 
-// R10's disambiguation question, listing the draft's items by name.
+// R10's disambiguation question, listing the draft's items by name. In menu-mode
+// fallback a digit answers this via the main menu's numbering (engine concern).
 function askWhich(draft: Draft, competencies: Competency[]): string {
   const names = draft.lineItems.map((item) => nameOf(item.competencyId, competencies));
   return `Which competency do you mean — ${names.join(" or ")}?`;

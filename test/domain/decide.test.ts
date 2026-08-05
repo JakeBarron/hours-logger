@@ -38,13 +38,20 @@ describe("R1 cancel/restart → fresh conversation from anywhere", () => {
   it.each([
     { label: "gathering + cancel", convo: gathering(PANEL_8), name: "cancel" as const },
     { label: "confirming + cancel", convo: confirming(COMPLETE), name: "cancel" as const },
-    { label: "submitted + cancel", convo: submitted(), name: "cancel" as const },
     { label: "confirming + restart", convo: confirming(COMPLETE), name: "restart" as const },
   ])("$label", ({ convo, name }) => {
     const out = run(convo, intent(name));
     expect(out.next).toEqual(base()); // empty draft, revision 0, activeHandler null
     expect(out.sideEffect).toBeUndefined();
     expect(out.reply).toMatch(/starting over/i);
+  });
+
+  it("submitted + cancel starts fresh but must NOT imply the submission was cancelled", () => {
+    const out = run(submitted(), intent("cancel"));
+    expect(out.next).toEqual(base());
+    expect(out.sideEffect).toBeUndefined();
+    expect(out.reply).toMatch(/already submitted/i);
+    expect(out.reply).not.toMatch(/starting over/i);
   });
 });
 
@@ -187,19 +194,94 @@ describe("R8 submitted + anything → fresh conversation", () => {
 });
 
 describe("R10 untargeted correction against a multi-item draft", () => {
-  it("asks which item was meant, naming both; draft and status unchanged", () => {
+  it("asks which item was meant, naming both; the ambiguous item is not applied", () => {
     const convo = confirming(SPLIT);
     const out = run(convo, correctInfo({ lineItems: [{ competencyId: null, hours: 6 }] }));
     expect(out.next.status).toBe("confirming");
     expect(out.next.draft).toEqual(SPLIT);
+    // The shown confirmation is now stale — a later YES must use a fresh key.
+    expect(out.next.draftRevision).toBe(1);
     expect(out.reply).toContain("Conduit bending");
     expect(out.reply).toContain("Panel wiring");
     expect(out.reply).toMatch(/which/i);
   });
 
+  it("merges everything that rode along with the ambiguous item — a workDate is not lost", () => {
+    const convo = confirming(SPLIT);
+    const out = run(
+      convo,
+      correctInfo({ lineItems: [{ competencyId: null, hours: 6 }], workDate: "2026-07-25" }),
+    );
+    expect(out.next.draft.workDate).toBe("2026-07-25"); // kept
+    expect(out.next.draft.lineItems).toEqual(SPLIT.lineItems); // untargeted still skipped
+    expect(out.reply).toMatch(/which/i);
+  });
+
+  it("fires in gathering too, not just confirming", () => {
+    const out = run(
+      gathering({ lineItems: SPLIT.lineItems }),
+      provideInfo({ lineItems: [{ competencyId: null, hours: 6 }] }),
+    );
+    expect(out.next.status).toBe("gathering");
+    expect(out.next.draftRevision).toBe(0); // gathering merges never bump
+    expect(out.reply).toMatch(/which/i);
+  });
+
+  it("guard matches applySlots: a targeted NEW item arriving with an untargeted one is ambiguous", () => {
+    // Draft has one item, but the same message adds a second — after the
+    // targeted merge two items exist, so "make it 6" has two possible targets.
+    const out = run(
+      gathering(PANEL_8),
+      provideInfo({
+        lineItems: [
+          { competencyId: "conduit-bending", hours: 4 },
+          { competencyId: null, hours: 6 },
+        ],
+      }),
+    );
+    expect(out.reply).toMatch(/which/i);
+    expect(out.next.draft.lineItems).toEqual([
+      { competencyId: "panel-wiring", hours: 8 }, // NOT silently rewritten to 6
+      { competencyId: "conduit-bending", hours: 4 },
+    ]);
+  });
+
   it("a single-item draft is unambiguous — untargeted hours just apply", () => {
     const out = run(gathering(PANEL_PENDING), provideInfo({ lineItems: [{ competencyId: null, hours: 8 }] }));
     expect(out.next.draft.lineItems).toEqual([{ competencyId: "panel-wiring", hours: 8 }]);
+  });
+
+  it('the README headline: "Actually make it 6" on a single-item confirmation', () => {
+    const out = run(confirming(COMPLETE), correctInfo({ lineItems: [{ competencyId: null, hours: 6 }] }));
+    expect(out.next.status).toBe("confirming");
+    expect(out.next.draftRevision).toBe(1);
+    expect(out.next.draft.lineItems).toEqual([{ competencyId: "panel-wiring", hours: 6 }]);
+    expect(out.reply).toContain("6 hours");
+  });
+});
+
+describe("what YES attaches to (compliance design statements)", () => {
+  it("a confirm carrying slots submits the DISPLAYED draft, ignoring the rider", () => {
+    const out = run(confirming(COMPLETE), {
+      intent: "confirm",
+      handler: "submit_ojt_hours",
+      slots: { lineItems: [{ competencyId: "panel-wiring", hours: 6 }] },
+    });
+    expect(out.sideEffect).toBe("submit");
+    expect(out.next.draft).toEqual(COMPLETE); // 8 hours — what the user was shown
+    expect(out.next.draftRevision).toBe(0); // key matches the displayed revision
+  });
+
+  it("provide_info during confirming drops the data and re-prompts (R7)", () => {
+    const convo = confirming(COMPLETE);
+    const out = run(convo, provideInfo({ lineItems: [{ competencyId: "panel-wiring", hours: 6 }] }));
+    expect(out.next).toEqual(convo); // nothing merged
+    expect(out.reply).toBe("Reply YES to submit, or tell me what to change.");
+  });
+
+  it("pins the confirmation string exactly — the artifact a YES legally affirms", () => {
+    const out = run(gathering(PANEL_8), provideInfo({ workDate: "2026-07-26" }));
+    expect(out.reply).toBe("Confirm: 8 hours, Panel wiring, Sunday, July 26. Reply YES to submit.");
   });
 });
 
