@@ -78,7 +78,7 @@ interface ConversationDoc {            // the STORED shape; the exported domain
 }
 ```
 
-The exported `Conversation` in §4 (and `src/domain/types.ts`) is this document **without** `lock`. The lease is attached and stripped inside the session store, so pure domain code can neither read it nor accidentally drop it — `freshConversation()` returning a lock-free object is then harmless.
+The exported `Conversation` (declared in §4, implemented in `src/domain/types.ts`) is this document **without** `lock`. The lease is attached and stripped inside the session store, so pure domain code can neither read it nor accidentally drop it — `freshConversation()` returning a lock-free object is then harmless.
 
 ### `conversations/{apprenticeId}/messages/{messageSid}` — audit log + dedupe + eval mining
 
@@ -161,6 +161,9 @@ interface ValidatedSlots {
   workDate?: string;                   // dropped if invalid
 }
 
+// ── The durable session, as domain code sees it (§3's document minus the lease) ──
+type Conversation = Omit<ConversationDoc, "lock">;
+
 // ── State machine output ──
 interface Outcome {
   next: Conversation;
@@ -181,9 +184,9 @@ declare function validateSlots(
 ): ValidatedSlots;
 declare function applySlots(draft: Draft, slots: ValidatedSlots): Draft;      // replace-by-competencyId merge
 declare function missingSlots(draft: Draft): MissingSlot[];                  // priority order, §5.3
-// R10's trigger and applySlots' skip rule are the same predicate, exported once so the
-// two can never drift: true iff an untargeted item exists AND >1 line item remains
-// after this batch's targeted merges.
+// R10's trigger: true iff an untargeted item exists AND >1 line item remains after
+// this batch's targeted merges. decide() consults this; applySlots' second-pass
+// guard is its inverse by construction — change one and you must change the other.
 declare function untargetedIsAmbiguous(draft: Draft, slots: ValidatedSlots): boolean;
 
 // ── Session helpers (pure; time enters as `now`) ──
@@ -204,6 +207,10 @@ interface Submission {
   source: "sms";
   idempotencyKey: string;
 }
+// The narrowing itself (engine step 6). Throws if the draft is incomplete — that
+// can only happen if R4/R5 have been broken, so it fails loudly rather than
+// writing a malformed submission. Lands with the engine; not built yet.
+declare function toSubmission(apprenticeId: string, convo: Conversation): Submission;
 
 // ── The five module interfaces (stub-friendly by design) ──
 interface SessionStore {
@@ -253,8 +260,10 @@ The nine-step lifecycle (numbered comments must appear in code):
                    synthesize menu-mode Interpretation (numeric parsing only)
 4 validate       → validateSlots(interp.slots, competencies, timezone, now)
 5 decide         → pure state machine
-6 side effect    → if "submit": submissions.write({ apprenticeId, ...next.draft,
-                   source: "sms", idempotencyKey: idempotencyKey(next) })
+6 side effect    → if "submit": submissions.write(toSubmission(apprenticeId, next))
+                   — a narrowing step, not a spread: Draft permits hours: null and
+                   an absent workDate, Submission permits neither. R4/R5 guarantee
+                   completeness; the narrowing is where that guarantee is enforced.
 7 persist        → session.save(next, [inboundRecord, outboundRecord])
 8 reply          → responder.send(...). On the first reply of a fresh conversation
                    the engine prefixes the greeting ("Hi {name} — you're enrolled
@@ -289,7 +298,7 @@ Rows overlap (R1/R2 say "any"; R10 is intent-independent), so **the table is eva
 - `hours` ∈ (0, 16]; `null` allowed (pending). Quarter-hour rounding happens **before** the bounds check (16.1 → 16 is kept; 16.2 → 16.25 is dropped). Non-finite values are dropped.
 - `workDate`: not future (apprentice tz — "today" follows the apprentice's clock, not UTC), within 14-day lookback; else drop → machine re-asks. Malformed strings (not `yyyy-mm-dd`) and impossible calendar dates (Feb 30) are dropped the same way.
 - Merging (`applySlots`) is **two passes, targeted first**: a proposal naming a competencyId replaces that line item (that's how corrections work) or appends it if new — except a null-hours proposal never erases hours the user already gave. Untargeted proposals are applied only in the second pass, and only when exactly one line item remains, so the result never depends on the order items arrived in within a message.
-- An untargeted proposal that the second pass would skip is R10's trigger. `untargetedIsAmbiguous(draft, slots)` is the one predicate both `applySlots` and `decide()` consult, so the merge and the question can never disagree about what was dropped.
+- An untargeted proposal that the second pass would skip is R10's trigger. `untargetedIsAmbiguous(draft, slots)` is what `decide()` consults, and it is the exact inverse of the second pass's own guard — they are two expressions of one rule, so a change to either must change both or corrections start vanishing unquestioned.
 
 ### 5.5 Interpreter — the LLM call
 - Model: small/fast tier (Haiku-class), `temperature: 0`, `max_tokens: 400`, forced tool choice on an `interpret` tool whose schema = `Interpretation`.
