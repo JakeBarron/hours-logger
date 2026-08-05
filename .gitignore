@@ -7,8 +7,13 @@ build/
 *.tsbuildinfo
 
 # Environment / secrets
+# `.env` and `.env.*` do NOT match names like `local.env` or `prod.env`, so the
+# catch-all below is the one actually doing the work. The negation stays last:
+# .env.example is the committed template and must never hold a real key.
 .env
 .env.*
+*.env
+*.env.local
 !.env.example
 *-service-account.json
 gcp-credentials.json
