@@ -1,6 +1,6 @@
 # Tech Spec: Conversational SMS Assistant for OJT Hours
 
-**Status:** v1.1 · **Scope:** Submit OJT Hours handler only · **Build:** local-first — the pure core, engine, LLM interpreter, and CLI demo (§10 M0–M4, plus the interpreter pulled forward from M5); cloud transport (gateway, Cloud Tasks, Firestore, Twilio) is specified here but deliberately deferred · **Stack:** Node.js + TypeScript, GCP (Cloud Run, Cloud Tasks, Firestore), Twilio, hosted LLM API
+**Status:** v1.1 · **Scope:** Submit OJT Hours handler only · **Build:** local-first — the pure core, engine, LLM interpreter, and CLI demo (§10 M0–M4 and M6, plus the interpreter pulled forward from M5); cloud transport (gateway, Cloud Tasks, Firestore, Twilio) is specified here but deliberately deferred. **Built today: M0–M3 (the pure domain core).** · **Stack:** Node.js + TypeScript, GCP (Cloud Run, Cloud Tasks, Firestore), Twilio, hosted LLM API
 
 This spec is written to be implementable incrementally. Components are ordered so the pure core (types → state machine → validator) can be built and tested with zero infrastructure, then wrapped outward with the interpreter, session store, and transport. See §10 for the recommended build order.
 
@@ -44,7 +44,7 @@ flowchart LR
 |---|---|---|
 | SMS Gateway | Verify Twilio signature; dedupe by `MessageSid`; resolve phone → apprentice; enqueue task; ack 200 immediately | Interpreting messages, replying, any conversation logic |
 | Cloud Tasks queue | Deliver one task per inbound message to the engine with retry/backoff | Ordering, conversation awareness |
-| Conversation Engine | Full per-message lifecycle: lease → load → interpret → validate → decide → persist → reply → release | Holding state in memory between messages |
+| Conversation Engine | Full per-message lifecycle: lease → load → interpret → validate → decide → **write** → persist → reply → release | Holding state in memory between messages |
 | Session Store (module) | Load/save/lock the conversation document | Business logic |
 | Interpreter (module) | The single LLM call; prompt assembly; schema-enforced output; timeout + fallback signal | Deciding what happens next |
 | Validator (module) | Check LLM proposals against real program data | Talking to the user |
@@ -60,10 +60,11 @@ flowchart LR
 ### `conversations/{apprenticeId}` — the durable session (one active per apprentice)
 
 ```typescript
-interface Conversation {
+interface ConversationDoc {            // the STORED shape; the exported domain
+                                       // Conversation is this minus `lock`
   apprenticeId: string;
   status: "gathering" | "confirming" | "submitted";
-  activeHandler: string | null;        // "submit_ojt_hours" | null
+  activeHandler: HandlerName | null;   // "submit_ojt_hours" | null
   draft: {
     lineItems: Array<{ competencyId: string; hours: number | null }>; // null = pending
     workDate?: string;                 // ISO yyyy-mm-dd
@@ -73,11 +74,11 @@ interface Conversation {
                                        // distinguishes submissions across conversations (feeds idempotency key)
   lastInboundAt: number;               // epoch ms
   expiresAt: number;                   // lastInboundAt + 24h; Firestore TTL field
-  lock?: { leaseUntil: number };       // per-conversation lease — STORAGE-LEVEL ONLY:
-                                       // managed inside the session store, never exposed
-                                       // to domain code (so pure code can't drop it)
+  lock?: { leaseUntil: number };       // per-conversation lease — STORAGE-LEVEL ONLY
 }
 ```
+
+The exported `Conversation` (declared in §4, implemented in `src/domain/types.ts`) is this document **without** `lock`. The lease is attached and stripped inside the session store, so pure domain code can neither read it nor accidentally drop it — `freshConversation()` returning a lock-free object is then harmless.
 
 ### `conversations/{apprenticeId}/messages/{messageSid}` — audit log + dedupe + eval mining
 
@@ -160,6 +161,9 @@ interface ValidatedSlots {
   workDate?: string;                   // dropped if invalid
 }
 
+// ── The durable session, as domain code sees it (§3's document minus the lease) ──
+type Conversation = Omit<ConversationDoc, "lock">;
+
 // ── State machine output ──
 interface Outcome {
   next: Conversation;
@@ -179,7 +183,20 @@ declare function validateSlots(
   timezone: string, now: number,
 ): ValidatedSlots;
 declare function applySlots(draft: Draft, slots: ValidatedSlots): Draft;      // replace-by-competencyId merge
-declare function missingSlots(draft: Draft): Array<"hours" | "competency" | "workDate">; // priority order, §5.3
+declare function missingSlots(draft: Draft): MissingSlot[];                  // priority order, §5.3
+// R10's trigger: true iff an untargeted item exists AND >1 line item remains after
+// this batch's targeted merges. decide() consults this; applySlots' second-pass
+// guard is its inverse by construction — change one and you must change the other.
+declare function untargetedIsAmbiguous(draft: Draft, slots: ValidatedSlots): boolean;
+
+// ── Session helpers (pure; time enters as `now`) ──
+type MissingSlot = "hours" | "competency" | "workDate";
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+declare function idempotencyKey(convo: Conversation): string;   // `${id}:${epoch}:${revision}`
+declare function freshConversation(apprenticeId: string, now: number): Conversation;
+declare function touch(convo: Conversation, now: number): Conversation;          // engine step 2
+declare function freshIfExpired(convo: Conversation, now: number): Conversation; // R9, engine step 2
+declare class InterpreterUnavailable extends Error {}
 
 // ── The submission payload (the §3 write path, typed) ──
 // Hours are non-null by construction: only a complete, confirmed draft becomes a Submission.
@@ -190,6 +207,10 @@ interface Submission {
   source: "sms";
   idempotencyKey: string;
 }
+// The narrowing itself (engine step 6). Throws if the draft is incomplete — that
+// can only happen if R4/R5 have been broken, so it fails loudly rather than
+// writing a malformed submission. Lands with the engine; not built yet.
+declare function toSubmission(apprenticeId: string, convo: Conversation): Submission;
 
 // ── The five module interfaces (stub-friendly by design) ──
 interface SessionStore {
@@ -210,7 +231,10 @@ interface SubmissionsClient { write(submission: Submission): Promise<void>; }  /
 interface ApprenticeRepo {
   byPhone(phoneE164: string): Promise<Apprentice | null>;
   byId(id: string): Promise<Apprentice>;
-  competencies(programId: string): Promise<Competency[]>;  // mirrors programs/{id}/competencies
+  // Mirrors programs/{id}/competencies. MUST return a stable, deterministic order
+  // across calls — menu numbering and menu-mode digit parsing map positions to
+  // competencies on different turns, from different fetches.
+  competencies(programId: string): Promise<Competency[]>;
 }
 ```
 
@@ -236,9 +260,15 @@ The nine-step lifecycle (numbered comments must appear in code):
                    synthesize menu-mode Interpretation (numeric parsing only)
 4 validate       → validateSlots(interp.slots, competencies, timezone, now)
 5 decide         → pure state machine
-6 side effect    → if "submit": submissions.write(next, idempotencyKey)
-7 persist        → session.save(next, messageRecord)
-8 reply          → responder.send(...)
+6 side effect    → if "submit": submissions.write(toSubmission(apprenticeId, next))
+                   — a narrowing step, not a spread: Draft permits hours: null and
+                   an absent workDate, Submission permits neither. R4/R5 guarantee
+                   completeness; the narrowing is where that guarantee is enforced.
+7 persist        → session.save(next, [inboundRecord, outboundRecord])
+8 reply          → responder.send(...). On the first reply of a fresh conversation
+                   the engine prefixes the greeting ("Hi {name} — you're enrolled
+                   in {programName}."); decide() never emits it, so the state
+                   machine stays free of personalization.
 9 release        → finally-block, always
 ```
 Ordering note: 6 before 7 is deliberate — if the submission write fails, state is NOT advanced to `submitted`, and the task retry re-runs safely under the idempotency key.
@@ -254,20 +284,21 @@ Rows overlap (R1/R2 say "any"; R10 is intent-independent), so **the table is eva
 |---|---|---|---|
 | R1 | any | `cancel`/`restart` | fresh conversation; acknowledge |
 | R2 | any | `help` | contextual help for current state; state unchanged |
-| R3 | `gathering`, slots missing | `provide_info` | merge slots; ask next missing slot |
-| R4 | `gathering`, all slots filled | `provide_info` | → `confirming`; render full confirmation |
-| R5 | `confirming` | `confirm` | → `submitted`; sideEffect `submit`; success reply |
+| R3 | `gathering`, slots missing | `provide_info`/`correct_info` | merge slots; ask next missing slot |
+| R4 | `gathering`, all slots filled | `provide_info`/`correct_info` | → `confirming`; render full confirmation |
+| R5 | `confirming` | `confirm` | → `submitted`; sideEffect `submit`; success reply. Slots riding along with the YES are ignored — the write is byte-for-byte the draft the last confirmation displayed (invariant 5). Defensive: an incomplete draft here returns to `gathering` and asks instead of submitting |
 | R6 | `confirming` | `correct_info` | merge slots; `draftRevision++`; re-render confirmation (a correction that leaves a slot missing returns to `gathering` and asks) |
 | R7 | `confirming` | anything else | re-prompt: "Reply YES to submit, or tell me what to change" |
 | R8 | `submitted` | any new message | fresh conversation; "already submitted ✓" acknowledgment |
 | R9 | expired (`expiresAt` past) | any | treated as fresh before decide() runs (step 2) |
-| R10 | multi-item draft | untargeted correction (line item with no competency named) | that item is not applied — everything else in the message merges (in `confirming`, bumping `draftRevision`); ask which competency was meant |
+| R10 | draft holds >1 line item after this message's targeted items merge | untargeted correction (line item with no competency named) | that item is not applied — everything else in the message merges (in `confirming`, bumping `draftRevision`); ask which competency was meant |
 
 ### 5.4 Validator — rules
 - `competencyId` ∈ apprentice's program competency set, or `null` (untargeted correction — passes through for `decide()` to disambiguate, R10); unknown ids drop the line item.
 - `hours` ∈ (0, 16]; `null` allowed (pending). Quarter-hour rounding happens **before** the bounds check (16.1 → 16 is kept; 16.2 → 16.25 is dropped). Non-finite values are dropped.
-- `workDate`: not future (apprentice tz — "today" follows the apprentice's clock, not UTC), within 14-day lookback; else drop → machine re-asks.
-- Merging (`applySlots`): new line item for existing competencyId replaces it (that's how corrections work), except a null-hours proposal never erases hours the user already gave; untargeted correction against a multi-item draft → machine asks which (R10).
+- `workDate`: not future (apprentice tz — "today" follows the apprentice's clock, not UTC), within 14-day lookback; else drop → machine re-asks. Malformed strings (not `yyyy-mm-dd`) and impossible calendar dates (Feb 30) are dropped the same way.
+- Merging (`applySlots`) is **two passes, targeted first**: a proposal naming a competencyId replaces that line item (that's how corrections work) or appends it if new — except a null-hours proposal never erases hours the user already gave. Untargeted proposals are applied only in the second pass, and only when exactly one line item remains, so the result never depends on the order items arrived in within a message.
+- An untargeted proposal that the second pass would skip is R10's trigger. `untargetedIsAmbiguous(draft, slots)` is what `decide()` consults, and it is the exact inverse of the second pass's own guard — they are two expressions of one rule, so a change to either must change both or corrections start vanishing unquestioned.
 
 ### 5.5 Interpreter — the LLM call
 - Model: small/fast tier (Haiku-class), `temperature: 0`, `max_tokens: 400`, forced tool choice on an `interpret` tool whose schema = `Interpretation`.
@@ -331,10 +362,11 @@ Each milestone compiles, runs, and is demonstrable on its own. No credentials or
 
 - **M0 — Skeleton:** repo init, `tsconfig`, vitest, folder layout: `src/domain` (types, decide, validate), `src/engine`, `src/adapters`, `test/`.
 - **M1 — Types + contracts:** everything in §4. This is the whole design expressed as code.
-- **M2 — State machine TDD:** `decide()` + `applySlots` + `missingSlots`, driven by the R-table. Happy path R3→R4→R5 first, then the one-shot and double-YES tests. *This is the highest-value milestone — it proves the control-flow thesis in runnable code.*
+- **M2 — State machine TDD:** `decide()`, driven by the R-table. Happy path R3→R4→R5 first, then the one-shot and double-YES tests. (The merge helpers it calls — `applySlots`/`missingSlots` — ship with M3 and may land first.) *This is the highest-value milestone — it proves the control-flow thesis in runnable code.*
 - **M3 — Validator:** `validateSlots` + tests for bounds and drop-don't-error semantics.
 - **M4 — Engine loop with fakes:** `handleMessage` against `InMemorySessionStore`, `FakeInterpreter` (canned Interpretations keyed by input text), `CapturingResponder`. The 5-turn Marcus conversation runs through it in a test asserting the replies.
 - **M5 — Real adapters:** the LLM interpreter (Anthropic SDK with tool schema) is **pulled forward and built** — it is the demo. Deliberately deferred: Firestore session store w/ lease txn, Twilio responder, gateway with signature verify, Cloud Tasks queue. Their behavior is fully specified in §5.1, §3, and §6; every one implements an existing §4 port, so adding them touches no code above the adapter layer.
+- **M6 — Local CLI demo:** `src/local/index.ts` (`npm run dev`) drives the whole flow interactively over the in-memory adapters and the real interpreter. This is the demo artifact; nothing above the adapter layer changes to get here.
 
 Stub-first rule: every adapter implements a §4 interface, so fakes and real implementations are interchangeable — the session never blocks on infrastructure.
 

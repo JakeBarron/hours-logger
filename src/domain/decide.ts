@@ -46,8 +46,9 @@ export function decide(
 
   // R10: an untargeted correction that applySlots will skip is ambiguous —
   // merge everything else that arrived with it (a workDate, targeted items),
-  // then ask which item was meant. untargetedIsAmbiguous is the same rule
-  // applySlots uses, so the two can never disagree about what was skipped.
+  // then ask which item was meant. This predicate is the inverse of applySlots'
+  // own second-pass guard — they must be changed together or a correction
+  // vanishes with no question asked.
   if (untargetedIsAmbiguous(convo.draft, slots)) {
     const draft = applySlots(convo.draft, slots);
     // In confirming, any content merge invalidates the shown confirmation —

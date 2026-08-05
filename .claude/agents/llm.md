@@ -16,7 +16,11 @@ Read `docs/tech-spec.md` §5.5 and §8, plus `AGENTS.md`, before changing anythi
 
 ## Prompt assembly (tech-spec §5.5)
 
-Context assembled fresh per message: apprentice name + program, the closed competency set `{id, name, aliases}`, `today` + timezone (so the model resolves "yesterday" to ISO), conversation status + current draft, last ~6 message turns. The schema's property descriptions carry the prompt-engineering weight — keep instructions there, next to the field they govern.
+Context assembled fresh per message: apprentice name + program, the closed competency set `{id, name, aliases}`, `today` + timezone (so the model resolves "yesterday" to ISO), conversation status + current draft, last ~6 message turns (handed in by the engine — the interpreter does no reads of its own). The schema's property descriptions carry the prompt-engineering weight — keep instructions there, next to the field they govern.
+
+**Classification requirements the state machine depends on:**
+- A data-bearing message while the conversation is `confirming` must be classified `correct_info`, not `provide_info` — R7 deliberately drops `provide_info` data in that state, so a misclassification silently discards what the user said. Cover it in the golden fixtures.
+- When the user amends without naming a target ("actually make it 6"), emit a line item with `competencyId: null` rather than guessing an id. A guessed id silently rewrites the wrong line of a compliance draft; a null lets rule R10 ask which.
 
 ## Testing
 

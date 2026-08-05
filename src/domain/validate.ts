@@ -116,10 +116,14 @@ export function applySlots(draft: Draft, slots: ValidatedSlots): Draft {
   return workDate === undefined ? { lineItems } : { lineItems, workDate };
 }
 
-// The single source of truth for R10's trigger: true exactly when applySlots
-// will skip an untargeted item because, after this batch's targeted merges,
-// more than one line item exists. decide() must ask "which?" iff this is true —
-// two guards that drift apart let corrections vanish with no question asked.
+// R10's trigger, and the exact inverse of the second-pass guard above: true when
+// applySlots will skip an untargeted item because more than one line item remains
+// after this batch's targeted merges. decide() consults this; applySlots tests
+// `lineItems.length === 1` inline. Change one and you must change the other —
+// if they drift, corrections vanish with no question asked.
+// (applySlots also skips an untargeted item carrying null hours, and one against
+// an empty draft; neither is ambiguous — the first says nothing, the second
+// falls through to R3's "Which competency?" anyway.)
 export function untargetedIsAmbiguous(draft: Draft, slots: ValidatedSlots): boolean {
   if (!slots.lineItems.some((item) => item.competencyId === null)) return false;
   const ids = new Set(draft.lineItems.map((item) => item.competencyId));

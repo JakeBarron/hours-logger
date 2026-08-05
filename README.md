@@ -2,7 +2,7 @@
 
 A conversational SMS assistant that lets apprentices log On-the-Job Training (OJT) hours by text message. An LLM interprets free-text messages into structured data; a deterministic state machine owns the conversation flow, confirms with the user, and writes the submission for supervisor approval.
 
-> **Status:** implementation in progress, landing as reviewed PRs — pure core → engine → LLM interpreter → local CLI demo. Cloud transport (Twilio/GCP) is fully specified in the [tech spec](docs/tech-spec.md) and deliberately not deployed; the demo target is the local runner. See [Roadmap](#roadmap).
+> **Status:** the pure domain core (`src/domain/` — types, state machine, validator) is merged and green at 77 tests. The in-memory adapters, engine, LLM interpreter, and CLI demo are next, landing as reviewed PRs. Cloud transport (Twilio/GCP) is fully specified in the [tech spec](docs/tech-spec.md) and deliberately not deployed; the demo target is the local runner. See [Roadmap](#roadmap).
 
 ---
 
@@ -85,52 +85,65 @@ The boundaries the spec draws between services are preserved as **five interface
 src/
   domain/       Pure logic — types, decide(), validateSlots(), applySlots().
                 No I/O, no network, no database. Fully unit-testable.
-  engine/       The per-message lifecycle, plus the menu-mode fallback interpreter.
-  handlers/     Handler registry. Currently just submit_ojt_hours; the engine's
-                routing and the LLM tool schema both derive from this registry,
-                so adding handlers doesn't touch the router.
+  engine/       The per-message lifecycle, plus the menu-mode fallback.      (empty)
+  handlers/     Handler registry — routing and the LLM tool schema will both
+                derive from it, so adding handlers won't touch the router.   (empty)
   adapters/     Implementations of the five interfaces the engine depends on:
-    llm/          the interpreter — the only non-deterministic component
-    memory/       in-memory implementations for local runs, demos, and tests
-  local/        The interactive CLI demo — the whole flow in one process.
-  config/       Seed data for local runs: demo apprentice + competencies.
+    llm/          the interpreter — the only non-deterministic component     (empty)
+    memory/       in-memory implementations for local runs, demos, tests     (empty)
+  local/        The interactive CLI demo — the whole flow in one process.    (empty)
+  config/       Seed data for local runs: demo apprentice + competencies.    (empty)
 
 test/
   domain/       Table-driven tests for the state machine and validator.
-  engine/       Lifecycle tests using the in-memory adapters.
-  fixtures/     Golden dataset: (context, message) → expected interpretation.
+  engine/       Lifecycle tests using the in-memory adapters.               (empty)
+  fixtures/     Golden dataset: (context, message) → expected interpretation. (empty)
 
 docs/
   tech-spec.md  Contracts, data model, component specs, behavior rules, build order.
 ```
 
-Deferred by design (fully specified in the tech spec, not yet built): `adapters/firestore/`, `adapters/twilio/`, `adapters/queue/`, and the `gateway/` webhook service. Each implements one of the existing five interfaces, so adding them touches nothing above the adapter layer.
+Only `src/domain/` and `test/domain/` contain code today; every other directory above is a placeholder for the milestone that fills it (see [Roadmap](#roadmap)).
+
+Deferred by design (fully specified in the tech spec, never scaffolded): `adapters/firestore/`, `adapters/twilio/`, `adapters/queue/`, and the `gateway/` webhook service. Each implements one of the existing five interfaces, so adding them touches nothing above the adapter layer.
 
 ## Code tour
 
-The fastest path to understanding the system, inside-out — the same order it's being built:
+The fastest path to understanding the system, inside-out — the same order it's being built. Steps 1–3 are merged and green; steps 4–6 are specified but not yet written.
 
 1. **`src/domain/types.ts`** — the vocabulary. `Conversation` is the durable session; `Interpretation` is the contract the LLM must satisfy; the five port interfaces are the system's seams. Understand these and the data flow follows.
 2. **`src/domain/decide.ts`** — the brain. A pure function `(state, interpretation, slots, competencies, now) → outcome` that owns every flow decision in the system, one visibly ordered branch per behavior rule R1–R10.
 3. **`src/domain/validate.ts`** — the gate. LLM output is a proposal, never a fact: invalid slots are dropped so the machine re-asks.
-4. **`src/engine/handleMessage.ts`** — the nine-step lifecycle for one message: acquire lease → load → interpret → validate → decide → write → persist → reply → release. The middle steps show the LLM quarantined between deterministic gates.
-5. **`src/handlers/registry.ts`** — how the system stays open to new conversation types: the engine's dispatch and the LLM tool schema both derive from this one registry.
-6. **`src/adapters/llm/interpreter.ts`** — the only non-deterministic component in the system: prompt assembly, schema-enforced output, and the fallback path when the model is unavailable.
+4. **`src/engine/handleMessage.ts`** — the nine-step lifecycle for one message: acquire lease → load → interpret → validate → decide → write → persist → reply → release. The middle steps show the LLM quarantined between deterministic gates. *(Not yet built — spec §5.2.)*
+5. **`src/handlers/registry.ts`** — how the system stays open to new conversation types: the engine's dispatch and the LLM tool schema both derive from this one registry. *(Not yet built — spec §2, handler-registry row.)*
+6. **`src/adapters/llm/interpreter.ts`** — the only non-deterministic component in the system: prompt assembly, schema-enforced output, and the fallback path when the model is unavailable. *(Not yet built — spec §5.5.)*
 
 ---
 
 ## Roadmap
 
-**Building now** (each step independently runnable and testable, no credentials needed until the interpreter):
+Each step is independently runnable and testable; no credentials are needed until the interpreter.
 
-1. **Scaffold** — `package.json`, `tsconfig.json`, vitest.
-2. **Domain core** — the tech-spec §4 contracts, then `decide()` and `validateSlots()` under TDD against the R1–R10 behavior table.
-3. **In-memory adapters** — session store with real lease semantics, idempotent submissions client, seeded apprentice repo.
+1. ~~**Scaffold** — `package.json`, `tsconfig.json`, vitest.~~ ✅ merged
+2. ~~**Domain core** — the tech-spec §4 contracts, then `decide()` and `validateSlots()` under TDD against the R1–R10 behavior table.~~ ✅ merged, 77 tests
+3. **In-memory adapters** — session store with real lease semantics, idempotent submissions client, seeded apprentice repo. ← **next**
 4. **Engine loop** — `handleMessage` wired to the in-memory adapters; a test runs a full multi-turn conversation end to end.
 5. **LLM interpreter** — the Anthropic tool-schema interpreter with menu-mode fallback.
 6. **Local CLI demo** — drive the whole flow interactively from a terminal.
 
 **Deferred by design** (specified in [tech-spec §5.1, §3, §6](docs/tech-spec.md); each slots behind an existing interface): Firestore session store with the lease transaction, Twilio gateway + responder, Cloud Tasks queue, and the v2 list in tech-spec §11.
+
+---
+
+## Running it
+
+```bash
+npm install
+npm test          # 77 tests, no credentials or network needed
+npm run typecheck # tsc --noEmit, strict
+```
+
+`npm run dev` boots the interactive CLI demo once step 6 above lands.
 
 ---
 
