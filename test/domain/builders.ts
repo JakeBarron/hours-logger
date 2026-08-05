@@ -12,16 +12,19 @@ import type {
   ValidatedSlots,
 } from "../../src/domain/types.js";
 import { freshConversation } from "../../src/domain/types.js";
+import { ELECTRICAL_L2 } from "../../src/config/demo.js";
 
 // Monday 2026-07-27, 15:00Z — so the README conversation's "yesterday"
 // resolves to Sunday, July 26.
 export const NOW = Date.UTC(2026, 6, 27, 15, 0, 0);
 
-export const COMPETENCIES: Competency[] = [
-  { id: "conduit-bending", name: "Conduit bending", aliases: ["conduit"], requiredHours: 200 },
-  { id: "panel-wiring", name: "Panel wiring", aliases: ["panel"], requiredHours: 300 },
-  { id: "lockout-tagout", name: "Lockout/tagout", aliases: ["loto"], requiredHours: 100 },
-];
+// The demo program IS the fixture — defined once in src/config/demo.ts so the
+// README transcript, the CLI demo, and this suite can never drift into
+// describing different competencies. (Aliases are prompt data for the
+// interpreter; domain code matches on id alone, so they don't affect these
+// tests. Suites that need a *different* program declare their own — see
+// validate.test.ts.)
+export const COMPETENCIES: Competency[] = ELECTRICAL_L2;
 
 // ── Conversations ──
 

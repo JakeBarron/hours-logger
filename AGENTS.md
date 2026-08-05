@@ -33,11 +33,12 @@ Read this first — it is the only place that says what actually exists.
 | `src/domain/types.ts` | **Built.** All contracts and the five ports. |
 | `src/domain/validate.ts` | **Built.** `validateSlots`, `applySlots`, `missingSlots`, `untargetedIsAmbiguous`. |
 | `src/domain/decide.ts` | **Built.** The R1–R10 state machine and all reply copy. |
-| `test/domain/` | **Built.** 77 tests: validator suite, R-table suite, builders. |
-| `src/adapters/memory/` | Empty. Next up: the in-memory session store (lease semantics), then submissions / apprentice repo / responder / fake interpreter. |
-| `src/handlers/`, `src/engine/` | Empty. Registry + menu-mode, then `handleMessage`'s nine-step lifecycle. |
+| `src/adapters/memory/` | **Built.** `InMemorySessionStore` (lease), `InMemorySubmissions`, `InMemoryApprenticeRepo`, `CapturingResponder`, `FakeInterpreter` / `UnavailableInterpreter`. |
+| `src/config/demo.ts` | **Built.** Marcus + the Electrical Level 2 competencies — one definition, shared by the demo and the test fixtures. |
+| `test/domain/`, `test/adapters/` | **Built.** 108 tests: validator suite, R-table suite, adapter contract suite, builders. |
+| `src/handlers/`, `src/engine/` | Empty. Next up: registry + menu-mode, then `handleMessage`'s nine-step lifecycle. |
 | `src/adapters/llm/` | Empty. Anthropic interpreter with the forced tool schema. |
-| `src/config/`, `src/local/` | Empty. Demo seed data, then the interactive REPL — the end-state demo. |
+| `src/local/` | Empty. The interactive REPL — the end-state demo. |
 
 Cloud transport (Firestore, Twilio, gateway, Cloud Tasks) is specified but deliberately never built — see **Deferred by design** below.
 
