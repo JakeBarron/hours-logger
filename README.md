@@ -85,9 +85,10 @@ The boundaries the spec draws between services are preserved as **five interface
 src/
   domain/       Pure logic — types, decide(), validateSlots(), applySlots().
                 No I/O, no network, no database. Fully unit-testable.
-  engine/       The per-message lifecycle, plus the menu-mode fallback.      (empty)
-  handlers/     Handler registry — routing and the LLM tool schema will both
-                derive from it, so adding handlers won't touch the router.   (empty)
+  engine/       The per-message lifecycle, plus the menu-mode fallback.
+                (menu mode built; handleMessage pending)
+  handlers/     Handler registry — routing and the LLM tool schema both
+                derive from it, so adding handlers won't touch the router.
   adapters/     Implementations of the five interfaces the engine depends on:
     llm/          the interpreter — the only non-deterministic component     (empty)
     memory/       in-memory implementations for local runs, demos, tests
@@ -97,7 +98,8 @@ src/
 test/
   domain/       Table-driven tests for the state machine and validator.
   adapters/     Contract tests the Firestore/Twilio versions must also pass.
-  engine/       Lifecycle tests using the in-memory adapters.               (empty)
+  handlers/     Registry routing and the derived handler-name list.
+  engine/       Menu-mode parsing; lifecycle tests once handleMessage lands.
   fixtures/     Golden dataset: (context, message) → expected interpretation. (empty)
 
 docs/

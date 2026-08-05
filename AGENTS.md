@@ -35,8 +35,10 @@ Read this first — it is the only place that says what actually exists.
 | `src/domain/decide.ts` | **Built.** The R1–R10 state machine and all reply copy. |
 | `src/adapters/memory/` | **Built.** `InMemorySessionStore` (lease), `InMemorySubmissions`, `InMemoryApprenticeRepo`, `CapturingResponder`, `FakeInterpreter` / `UnavailableInterpreter`. |
 | `src/config/demo.ts` | **Built.** Marcus + the Electrical Level 2 competencies — one definition, shared by the demo and the test fixtures. |
-| `test/domain/`, `test/adapters/` | **Built.** 108 tests: validator suite, R-table suite, adapter contract suite, builders. |
-| `src/handlers/`, `src/engine/` | Empty. Next up: registry + menu-mode, then `handleMessage`'s nine-step lifecycle. |
+| `src/handlers/` | **Built.** `HandlerDefinition`, the `submit_ojt_hours` handler, and the registry (`resolveHandler`, `handlerNames`, `DEFAULT_HANDLER`). |
+| `src/engine/menuMode.ts` | **Built.** The keyword/numeric fallback used when the interpreter is down. |
+| `test/` | **Built.** 130 tests: validator, R-table, adapter contracts, registry, menu mode, builders. |
+| `src/engine/handleMessage.ts` | Empty. Next up: the nine-step lifecycle — the last piece before the LLM adapter. |
 | `src/adapters/llm/` | Empty. Anthropic interpreter with the forced tool schema. |
 | `src/local/` | Empty. The interactive REPL — the end-state demo. |
 
