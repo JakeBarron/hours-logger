@@ -89,7 +89,7 @@ src/
   handlers/     Handler registry — routing and the LLM tool schema both
                 derive from it, so adding handlers won't touch the router.
   adapters/     Implementations of the five interfaces the engine depends on:
-    llm/          the interpreter — the only non-deterministic component     (empty)
+    llm/          the interpreter — the only non-deterministic component
     memory/       in-memory implementations for local runs, demos, tests
   local/        The interactive CLI demo — the whole flow in one process.    (empty)
   config/       Seed data for local runs: demo apprentice + competencies.
@@ -100,6 +100,7 @@ test/
   handlers/     Registry routing and the derived handler-name list.
   engine/       Lifecycle tests and the README conversation, run end-to-end.
   fixtures/     Golden dataset: (context, message) → expected interpretation.
+  llm/          The same pairs, asserted against the real model (needs a key).
 
 docs/
   tech-spec.md  Contracts, data model, component specs, behavior rules, build order.
@@ -118,7 +119,7 @@ The fastest path to understanding the system, inside-out — the same order it's
 3. **`src/domain/validate.ts`** — the gate. LLM output is a proposal, never a fact: invalid slots are dropped so the machine re-asks.
 4. **`src/engine/handleMessage.ts`** — the nine-step lifecycle for one message: acquire lease → load → interpret → validate → decide → write → persist → reply → release. The middle steps show the LLM quarantined between deterministic gates.
 5. **`src/handlers/registry.ts`** — how the system stays open to new conversation types: the engine's dispatch and the LLM tool schema both derive from this one registry.
-6. **`src/adapters/llm/interpreter.ts`** — the only non-deterministic component in the system: prompt assembly, schema-enforced output, and the fallback path when the model is unavailable. *(Not yet built — spec §5.5.)*
+6. **`src/adapters/llm/interpreter.ts`** — the only non-deterministic component in the system: prompt assembly, schema-enforced output, and the fallback path when the model is unavailable.
 
 ---
 

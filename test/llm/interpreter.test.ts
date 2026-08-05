@@ -12,11 +12,22 @@ import {
   type MessagesClient,
   toInterpretation,
 } from "../../src/adapters/llm/interpreter.js";
+import type { InterpretContext } from "../../src/domain/types.js";
 import { InterpreterUnavailable, freshConversation } from "../../src/domain/types.js";
 import { ELECTRICAL_L2, MARCUS } from "../../src/config/demo.js";
 
 const NOW = Date.UTC(2026, 6, 27, 15, 0, 0);
 const convo = () => freshConversation("marcus", NOW);
+
+// The context the engine assembles; tests vary only what they care about.
+const ctx = (over: Partial<InterpretContext> = {}): InterpretContext => ({
+  state: convo(),
+  apprentice: MARCUS,
+  competencies: ELECTRICAL_L2,
+  turns: [],
+  now: NOW,
+  ...over,
+});
 
 // ── toInterpretation: the defensive narrowing (llm.md invariant 3) ──
 
@@ -102,7 +113,7 @@ describe("the request", () => {
   test("forces the interpret tool, so the model cannot answer in prose", async () => {
     const { client, calls } = capturingClient();
 
-    await new AnthropicInterpreter(client).interpret("8 hours", convo(), MARCUS, []);
+    await new AnthropicInterpreter(client).interpret("8 hours", ctx());
 
     expect(calls[0].tool_choice).toEqual({ type: "tool", name: "interpret" });
     expect(calls[0].temperature).toBe(0);
@@ -112,7 +123,7 @@ describe("the request", () => {
   test("gives the model the closed competency set and the apprentice's clock", async () => {
     const { client, calls } = capturingClient();
 
-    await new AnthropicInterpreter(client).interpret("yesterday", convo(), MARCUS, []);
+    await new AnthropicInterpreter(client).interpret("yesterday", ctx());
 
     const system = JSON.stringify(calls[0].system);
     for (const competency of ELECTRICAL_L2) expect(system).toContain(competency.id);
@@ -125,7 +136,7 @@ describe("the request", () => {
     const { client, calls } = capturingClient();
     const confirming = { ...convo(), status: "confirming" as const };
 
-    await new AnthropicInterpreter(client).interpret("make it 6", confirming, MARCUS, []);
+    await new AnthropicInterpreter(client).interpret("make it 6", ctx({ state: confirming }));
 
     expect(JSON.stringify(calls[0].system)).toContain("confirming");
   });
@@ -137,7 +148,7 @@ describe("the request", () => {
       { messageSid: "b", direction: "outbound" as const, body: "Which competency?", receivedAt: NOW },
     ];
 
-    await new AnthropicInterpreter(client).interpret("2", convo(), MARCUS, turns);
+    await new AnthropicInterpreter(client).interpret("2", ctx({ turns }));
 
     expect(calls[0].messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
     expect(calls[0].messages[2].content).toBe("2");
@@ -151,7 +162,7 @@ describe("the request", () => {
       { messageSid: "c", direction: "inbound" as const, body: "2", receivedAt: NOW },
     ];
 
-    await new AnthropicInterpreter(client).interpret("8", convo(), MARCUS, turns);
+    await new AnthropicInterpreter(client).interpret("8", ctx({ turns }));
 
     expect(calls[0].messages.map((m) => m.role)).toEqual(["user", "user"]);
   });
@@ -173,7 +184,7 @@ describe("failures", () => {
   test("a timeout degrades to menu mode", async () => {
     const interpreter = new AnthropicInterpreter(failing(new Anthropic.APIConnectionTimeoutError({})));
 
-    await expect(interpreter.interpret("x", convo(), MARCUS, [])).rejects.toBeInstanceOf(
+    await expect(interpreter.interpret("x", ctx())).rejects.toBeInstanceOf(
       InterpreterUnavailable,
     );
   });
@@ -184,7 +195,7 @@ describe("failures", () => {
       new Anthropic.InternalServerError(503, {}, "overloaded", headers()),
     ]) {
       await expect(
-        new AnthropicInterpreter(failing(error)).interpret("x", convo(), MARCUS, []),
+        new AnthropicInterpreter(failing(error)).interpret("x", ctx()),
       ).rejects.toBeInstanceOf(InterpreterUnavailable);
     }
   });
@@ -195,17 +206,28 @@ describe("failures", () => {
     const error = new Anthropic.BadRequestError(400, {}, "bad schema", headers());
 
     await expect(
-      new AnthropicInterpreter(failing(error)).interpret("x", convo(), MARCUS, []),
+      new AnthropicInterpreter(failing(error)).interpret("x", ctx()),
     ).rejects.toBe(error);
+  });
+
+  test("a bug in our own code surfaces rather than degrading", async () => {
+    // Menu mode is for the model being unreachable. Swallowing a TypeError
+    // here would turn a permanently broken interpreter into a demo that still
+    // appears to work — the exact failure this classification exists to avoid.
+    const bug = new TypeError("client.messages.create is not a function");
+
+    await expect(new AnthropicInterpreter(failing(bug)).interpret("x", ctx())).rejects.toBe(bug);
   });
 
   test("a response with no tool call is unknown, not a crash", async () => {
     const client: MessagesClient = {
-      messages: async () => ({ content: [{ type: "text", text: "Sure!" }] }) as Anthropic.Message,
-    } as unknown as MessagesClient;
+      messages: {
+        async create() {
+          return { content: [{ type: "text", text: "Sure!" }] } as Anthropic.Message;
+        },
+      },
+    };
 
-    expect((await new AnthropicInterpreter(client).interpret("x", convo(), MARCUS, [])).intent).toBe(
-      "unknown",
-    );
+    expect((await new AnthropicInterpreter(client).interpret("x", ctx())).intent).toBe("unknown");
   });
 });

@@ -62,7 +62,13 @@ export async function handleMessage(deps: EngineDeps, task: InboundTask): Promis
     let interpretation: Interpretation;
     let source: "llm" | "menu";
     try {
-      interpretation = await deps.interpreter.interpret(task.body, convo, apprentice, turns);
+      interpretation = await deps.interpreter.interpret(task.body, {
+        state: convo,
+        apprentice,
+        competencies,
+        turns,
+        now,
+      });
       source = "llm";
     } catch (error) {
       if (!(error instanceof InterpreterUnavailable)) throw error;

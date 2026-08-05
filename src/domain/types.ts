@@ -142,14 +142,21 @@ export interface SessionStore {
   recentMessages(apprenticeId: string, limit: number): Promise<MessageRecord[]>;
 }
 
+// Everything the prompt needs, assembled by the engine and handed over whole:
+// the interpreter does no reads of its own and reads no clock of its own (§5.5).
+// That is what keeps it stateless, and what keeps one clock feeding the whole
+// turn — the model resolves "yesterday" against the same `now` validateSlots
+// later checks the answer against.
+export interface InterpretContext {
+  state: Conversation;
+  apprentice: Apprentice;
+  competencies: Competency[]; // the closed set the model may name
+  turns: MessageRecord[]; // the last few records, oldest first: short-term memory
+  now: number; // epoch ms; the engine's clock
+}
+
 export interface Interpreter {
-  // turns = the last few MessageRecords, oldest first — the model's short-term memory
-  interpret(
-    body: string,
-    state: Conversation,
-    appr: Apprentice,
-    turns: MessageRecord[],
-  ): Promise<Interpretation>;
+  interpret(body: string, context: InterpretContext): Promise<Interpretation>;
   // throws InterpreterUnavailable on timeout/outage → caller falls back to menu mode
 }
 

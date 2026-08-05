@@ -2,19 +2,12 @@
 // engine tests are deterministic; UnavailableInterpreter is the outage that
 // drives the engine into menu mode.
 
-import type {
-  Apprentice,
-  Conversation,
-  Interpretation,
-  Interpreter,
-  MessageRecord,
-} from "../../domain/types.js";
+import type { InterpretContext, Interpretation, Interpreter } from "../../domain/types.js";
 import { InterpreterUnavailable } from "../../domain/types.js";
 
 export interface InterpretCall {
   body: string;
-  state: Conversation;
-  turns: MessageRecord[];
+  context: InterpretContext;
 }
 
 export class FakeInterpreter implements Interpreter {
@@ -23,13 +16,8 @@ export class FakeInterpreter implements Interpreter {
 
   constructor(private readonly script: Record<string, Interpretation>) {}
 
-  async interpret(
-    body: string,
-    state: Conversation,
-    _appr: Apprentice,
-    turns: MessageRecord[],
-  ): Promise<Interpretation> {
-    this.calls.push({ body, state, turns });
+  async interpret(body: string, context: InterpretContext): Promise<Interpretation> {
+    this.calls.push({ body, context });
     const interpretation = this.script[body];
     // Deliberately strict: returning a default here would let a test pass on
     // input nobody meant to exercise.
@@ -39,12 +27,7 @@ export class FakeInterpreter implements Interpreter {
 }
 
 export class UnavailableInterpreter implements Interpreter {
-  async interpret(
-    _body: string,
-    _state: Conversation,
-    _appr: Apprentice,
-    _turns: MessageRecord[],
-  ): Promise<Interpretation> {
+  async interpret(_body: string, _context: InterpretContext): Promise<Interpretation> {
     throw new InterpreterUnavailable();
   }
 }

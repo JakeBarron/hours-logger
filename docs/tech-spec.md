@@ -239,9 +239,17 @@ interface SessionStore {
   // them to the interpreter (§5.5) — the interpreter does no reads of its own.
   recentMessages(apprenticeId: string, limit: number): Promise<MessageRecord[]>;
 }
+// Assembled by the engine and handed over whole: the interpreter does no reads
+// of its own and reads no clock of its own (§5.5), so one `now` feeds both the
+// model's date resolution and the validator that checks its answer.
+interface InterpretContext {
+  state: Conversation; apprentice: Apprentice;
+  competencies: Competency[];          // the closed set the model may name
+  turns: MessageRecord[];              // last few records, oldest first
+  now: number;                         // epoch ms; the engine's clock
+}
 interface Interpreter {
-  // turns = the last few MessageRecords, oldest first — the model's short-term memory
-  interpret(body: string, state: Conversation, appr: Apprentice, turns: MessageRecord[]): Promise<Interpretation>;
+  interpret(body: string, context: InterpretContext): Promise<Interpretation>;
   // throws InterpreterUnavailable on timeout/outage → caller falls back to menu mode
 }
 interface Responder { send(phoneE164: string, body: string): Promise<void>; }

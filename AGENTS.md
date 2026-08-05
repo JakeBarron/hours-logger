@@ -16,10 +16,12 @@ That changes how you write code here:
 ## Commands
 
 ```
-npm test              # full suite
+npm test              # full suite; the live interpreter tests skip without a key
 npm test -- --watch   # watch mode (use this while developing)
 npm run typecheck     # tsc --noEmit, strict
 npm run dev           # the interactive CLI demo — NOT YET BUILT (src/local is empty)
+
+ANTHROPIC_API_KEY=... npm test    # adds the golden evals against the real model
 ```
 
 There is deliberately **no linter**: strict TypeScript plus a small, read-everything codebase covers it, and a lint config is one more file that teaches nothing. Never claim tests pass without running them.
@@ -38,8 +40,8 @@ Read this first — it is the only place that says what actually exists.
 | `src/handlers/` | **Built.** `HandlerDefinition`, the `submit_ojt_hours` handler, and the registry (`resolveHandler`, `handlerNames`, `DEFAULT_HANDLER`). |
 | `src/engine/menuMode.ts` | **Built.** The keyword/numeric fallback used when the interpreter is down. |
 | `src/engine/handleMessage.ts` | **Built.** The nine-step lifecycle, against the five ports and nothing else. |
-| `test/` | **Built.** 157 tests: validator, R-table, adapter contracts, registry, menu mode, lifecycle, the README conversation. |
-| `src/adapters/llm/` | Empty. Next up: the Anthropic interpreter with the forced tool schema. |
+| `src/adapters/llm/` | **Built.** `buildInterpretTool()` and `AnthropicInterpreter` (claude-haiku-4-5, forced tool choice). The live path is unverified — no one has run it against the real API yet. |
+| `test/` | **Built.** 185 tests, plus 6 live golden-eval tests that run only with `ANTHROPIC_API_KEY`. |
 | `src/local/` | Empty. The interactive REPL — the end-state demo. |
 
 Cloud transport (Firestore, Twilio, gateway, Cloud Tasks) is specified but deliberately never built — see **Deferred by design** below.
