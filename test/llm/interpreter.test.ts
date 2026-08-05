@@ -3,13 +3,13 @@
 // back, and which failures degrade to menu mode versus surfacing loudly.
 //
 // No network. The live model is exercised by interpreter.live.test.ts, which
-// runs only when ANTHROPIC_API_KEY is set.
+// runs only when OPENROUTER_API_KEY is set.
 
-import Anthropic from "@anthropic-ai/sdk";
+import OpenAI from "openai";
 import { describe, expect, test } from "vitest";
 import {
-  AnthropicInterpreter,
-  type MessagesClient,
+  OpenRouterInterpreter,
+  type ChatClient,
   toInterpretation,
 } from "../../src/adapters/llm/interpreter.js";
 import type { InterpretContext } from "../../src/domain/types.js";
@@ -93,29 +93,46 @@ describe("toInterpretation", () => {
 
 // ── The request: what the model is actually asked ──
 
-/** Captures the request and returns a canned tool-use response. */
+/** Captures the request and returns a canned tool call. */
 function capturingClient(input: unknown = { intent: "unknown", slots: {} }) {
-  const calls: Anthropic.MessageCreateParamsNonStreaming[] = [];
-  const client: MessagesClient = {
-    messages: {
-      async create(params) {
-        calls.push(params);
-        return {
-          content: [{ type: "tool_use", id: "toolu_1", name: "interpret", input }],
-        } as Anthropic.Message;
+  const calls: OpenAI.ChatCompletionCreateParamsNonStreaming[] = [];
+  const client: ChatClient = {
+    chat: {
+      completions: {
+        async create(params) {
+          calls.push(params);
+          return toolCallResponse(JSON.stringify(input));
+        },
       },
     },
   };
   return { client, calls };
 }
 
+/** An OpenAI-shaped response carrying one call to `interpret`. */
+function toolCallResponse(args: string): OpenAI.ChatCompletion {
+  return {
+    choices: [
+      {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            { id: "call_1", type: "function", function: { name: "interpret", arguments: args } },
+          ],
+        },
+      },
+    ],
+  } as OpenAI.ChatCompletion;
+}
+
 describe("the request", () => {
   test("forces the interpret tool, so the model cannot answer in prose", async () => {
     const { client, calls } = capturingClient();
 
-    await new AnthropicInterpreter(client).interpret("8 hours", ctx());
+    await new OpenRouterInterpreter(client).interpret("8 hours", ctx());
 
-    expect(calls[0].tool_choice).toEqual({ type: "tool", name: "interpret" });
+    expect(calls[0].tool_choice).toEqual({ type: "function", function: { name: "interpret" } });
     expect(calls[0].temperature).toBe(0);
     expect(calls[0].max_tokens).toBe(400);
   });
@@ -123,9 +140,9 @@ describe("the request", () => {
   test("gives the model the closed competency set and the apprentice's clock", async () => {
     const { client, calls } = capturingClient();
 
-    await new AnthropicInterpreter(client).interpret("yesterday", ctx());
+    await new OpenRouterInterpreter(client).interpret("yesterday", ctx());
 
-    const system = JSON.stringify(calls[0].system);
+    const system = JSON.stringify(calls[0].messages[0]);
     for (const competency of ELECTRICAL_L2) expect(system).toContain(competency.id);
     // "yesterday" is only resolvable against the apprentice's local date.
     expect(system).toContain(MARCUS.timezone);
@@ -136,9 +153,9 @@ describe("the request", () => {
     const { client, calls } = capturingClient();
     const confirming = { ...convo(), status: "confirming" as const };
 
-    await new AnthropicInterpreter(client).interpret("make it 6", ctx({ state: confirming }));
+    await new OpenRouterInterpreter(client).interpret("make it 6", ctx({ state: confirming }));
 
-    expect(JSON.stringify(calls[0].system)).toContain("confirming");
+    expect(JSON.stringify(calls[0].messages[0])).toContain("confirming");
   });
 
   test("replays earlier turns as conversation, with this message last", async () => {
@@ -148,10 +165,10 @@ describe("the request", () => {
       { messageSid: "b", direction: "outbound" as const, body: "Which competency?", receivedAt: NOW },
     ];
 
-    await new AnthropicInterpreter(client).interpret("2", ctx({ turns }));
+    await new OpenRouterInterpreter(client).interpret("2", ctx({ turns }));
 
-    expect(calls[0].messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
-    expect(calls[0].messages[2].content).toBe("2");
+    expect(calls[0].messages.map((m) => m.role)).toEqual(["system", "user", "assistant", "user"]);
+    expect(calls[0].messages[3].content).toBe("2");
   });
 
   test("drops leading replies so the transcript still starts with the apprentice", async () => {
@@ -162,18 +179,20 @@ describe("the request", () => {
       { messageSid: "c", direction: "inbound" as const, body: "2", receivedAt: NOW },
     ];
 
-    await new AnthropicInterpreter(client).interpret("8", ctx({ turns }));
+    await new OpenRouterInterpreter(client).interpret("8", ctx({ turns }));
 
-    expect(calls[0].messages.map((m) => m.role)).toEqual(["user", "user"]);
+    expect(calls[0].messages.map((m) => m.role)).toEqual(["system", "user", "user"]);
   });
 });
 
 // ── Failure handling: what degrades, and what must not ──
 
-const failing = (error: unknown): MessagesClient => ({
-  messages: {
-    async create() {
-      throw error;
+const failing = (error: unknown): ChatClient => ({
+  chat: {
+    completions: {
+      async create() {
+        throw error;
+      },
     },
   },
 });
@@ -182,7 +201,7 @@ const headers = () => new Headers();
 
 describe("failures", () => {
   test("a timeout degrades to menu mode", async () => {
-    const interpreter = new AnthropicInterpreter(failing(new Anthropic.APIConnectionTimeoutError({})));
+    const interpreter = new OpenRouterInterpreter(failing(new OpenAI.APIConnectionTimeoutError({})));
 
     await expect(interpreter.interpret("x", ctx())).rejects.toBeInstanceOf(
       InterpreterUnavailable,
@@ -191,11 +210,11 @@ describe("failures", () => {
 
   test("rate limiting and server errors degrade to menu mode", async () => {
     for (const error of [
-      new Anthropic.RateLimitError(429, {}, "slow down", headers()),
-      new Anthropic.InternalServerError(503, {}, "overloaded", headers()),
+      new OpenAI.RateLimitError(429, {}, "slow down", headers()),
+      new OpenAI.InternalServerError(503, {}, "overloaded", headers()),
     ]) {
       await expect(
-        new AnthropicInterpreter(failing(error)).interpret("x", ctx()),
+        new OpenRouterInterpreter(failing(error)).interpret("x", ctx()),
       ).rejects.toBeInstanceOf(InterpreterUnavailable);
     }
   });
@@ -203,10 +222,10 @@ describe("failures", () => {
   test("a bad request surfaces instead of quietly becoming menu mode", async () => {
     // A malformed schema or a bad key is our bug, not an outage. Degrading
     // here would hide a permanently broken interpreter behind a working demo.
-    const error = new Anthropic.BadRequestError(400, {}, "bad schema", headers());
+    const error = new OpenAI.BadRequestError(400, {}, "bad schema", headers());
 
     await expect(
-      new AnthropicInterpreter(failing(error)).interpret("x", ctx()),
+      new OpenRouterInterpreter(failing(error)).interpret("x", ctx()),
     ).rejects.toBe(error);
   });
 
@@ -216,18 +235,39 @@ describe("failures", () => {
     // appears to work — the exact failure this classification exists to avoid.
     const bug = new TypeError("client.messages.create is not a function");
 
-    await expect(new AnthropicInterpreter(failing(bug)).interpret("x", ctx())).rejects.toBe(bug);
+    await expect(new OpenRouterInterpreter(failing(bug)).interpret("x", ctx())).rejects.toBe(bug);
   });
 
   test("a response with no tool call is unknown, not a crash", async () => {
-    const client: MessagesClient = {
-      messages: {
-        async create() {
-          return { content: [{ type: "text", text: "Sure!" }] } as Anthropic.Message;
+    const client: ChatClient = {
+      chat: {
+        completions: {
+          async create() {
+            return {
+              choices: [{ message: { role: "assistant", content: "Sure!" } }],
+            } as OpenAI.ChatCompletion;
+          },
         },
       },
     };
 
-    expect((await new AnthropicInterpreter(client).interpret("x", ctx())).intent).toBe("unknown");
+    expect((await new OpenRouterInterpreter(client).interpret("x", ctx())).intent).toBe("unknown");
+  });
+
+  test("tool arguments that aren't valid JSON are unknown, not a crash", async () => {
+    // Unlike a native tool-use block, OpenAI-shaped arguments arrive as a
+    // STRING the model wrote. A truncated or malformed one must degrade the
+    // same way any other unusable output does.
+    const client: ChatClient = {
+      chat: {
+        completions: {
+          async create() {
+            return toolCallResponse('{"intent": "provide_info", "slots": {');
+          },
+        },
+      },
+    };
+
+    expect((await new OpenRouterInterpreter(client).interpret("x", ctx())).intent).toBe("unknown");
   });
 });

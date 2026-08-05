@@ -131,7 +131,7 @@ Each step is independently runnable and testable; no credentials are needed unti
 2. ~~**Domain core** — the tech-spec §4 contracts, then `decide()` and `validateSlots()` under TDD against the R1–R10 behavior table.~~ ✅ merged, 77 tests
 3. **In-memory adapters** — session store with real lease semantics, idempotent submissions client, seeded apprentice repo. ← **next**
 4. **Engine loop** — `handleMessage` wired to the in-memory adapters; a test runs a full multi-turn conversation end to end.
-5. **LLM interpreter** — the Anthropic tool-schema interpreter with menu-mode fallback.
+5. **LLM interpreter** — the OpenRouter tool-schema interpreter with menu-mode fallback.
 6. **Local CLI demo** — drive the whole flow interactively from a terminal.
 
 **Deferred by design** (specified in [tech-spec §5.1, §3, §6](docs/tech-spec.md); each slots behind an existing interface): Firestore session store with the lease transaction, Twilio gateway + responder, Cloud Tasks queue, and the v2 list in tech-spec §11.

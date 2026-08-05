@@ -6,7 +6,10 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "noEmit": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    // Declared rather than inherited: Node's types used to arrive transitively
+    // through the LLM SDK, so swapping providers silently removed `process`.
+    "types": ["node"]
   },
   "include": ["src", "test"]
 }

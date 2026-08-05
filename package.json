@@ -21,6 +21,6 @@
     "vitest": "^4.1.10"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.115.0"
+    "openai": "^7.4.0"
   }
 }

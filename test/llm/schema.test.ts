@@ -7,10 +7,14 @@ import { INTENTS, buildInterpretTool } from "../../src/adapters/llm/schema.js";
 import { handlerNames } from "../../src/handlers/registry.js";
 
 const tool = buildInterpretTool();
-const props = tool.input_schema.properties;
+const props = tool.function.parameters.properties;
 
 test("the tool is named for what it does, not for the model", () => {
-  expect(tool.name).toBe("interpret");
+  expect(tool.function.name).toBe("interpret");
+});
+
+test("is a function tool — OpenRouter speaks the OpenAI tool shape", () => {
+  expect(tool.type).toBe("function");
 });
 
 describe("intent", () => {

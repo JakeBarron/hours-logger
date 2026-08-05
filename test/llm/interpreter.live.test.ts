@@ -6,8 +6,9 @@
 // test that pins its phrasing will fail on the next model revision for no
 // reason worth acting on.
 
+import process from "node:process";
 import { describe, expect, test } from "vitest";
-import { AnthropicInterpreter } from "../../src/adapters/llm/interpreter.js";
+import { OpenRouterInterpreter } from "../../src/adapters/llm/interpreter.js";
 import { ELECTRICAL_L2, MARCUS } from "../../src/config/demo.js";
 import type { Conversation, InterpretContext } from "../../src/domain/types.js";
 import { freshConversation } from "../../src/domain/types.js";
@@ -21,7 +22,7 @@ const confirming = () => ({
   draft: { lineItems: [{ competencyId: "panel-wiring", hours: 8 }], workDate: "2026-07-26" },
 });
 
-const interpreter = () => new AnthropicInterpreter();
+const interpreter = () => new OpenRouterInterpreter();
 
 const ctx = (state: Conversation): InterpretContext => ({
   state,
@@ -31,7 +32,7 @@ const ctx = (state: Conversation): InterpretContext => ({
   now: NOW,
 });
 
-describe.skipIf(!process.env.ANTHROPIC_API_KEY)("live interpreter", () => {
+describe.skipIf(!process.env.OPENROUTER_API_KEY)("live interpreter", () => {
   test("one-shot: competency, hours and a relative date in a single message", async () => {
     const result = await interpreter().interpret("log 8 hrs panel wiring yesterday", ctx(gathering()));
 
