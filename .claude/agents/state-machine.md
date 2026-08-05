@@ -11,7 +11,7 @@ Read `docs/tech-spec.md` §3–§5.4 and `AGENTS.md` before changing anything.
 
 1. `src/domain/` stays pure: no I/O, no network, no SDK imports, no `Date.now()`, no randomness. Time enters as a `now: number` parameter.
 2. Pure functions return new objects; never mutate inputs (especially `Conversation` and `Draft`).
-3. Behavior is specified as rules R1–R9 in tech-spec §5.3. Every branch in `decide()` carries a `// R<n>` comment mapping it to the table. Changing behavior means changing the R-table in the spec in the same PR.
+3. Behavior is specified as rules R1–R10 in tech-spec §5.3. Every branch in `decide()` carries a `// R<n>` comment mapping it to the table. Changing behavior means changing the R-table in the spec in the same PR.
 4. Reply copy lives in `decide.ts` beside the state machine — never in adapters.
 5. `validateSlots` drops invalid slots so the machine re-asks; it never surfaces errors to the user.
 

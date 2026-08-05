@@ -259,12 +259,13 @@ Priority of missing slots: incomplete line item hours → competency (no line it
 | R7 | `confirming` | anything else | re-prompt: "Reply YES to submit, or tell me what to change" |
 | R8 | `submitted` | any new message | fresh conversation; "already submitted ✓" acknowledgment |
 | R9 | expired (`expiresAt` past) | any | treated as fresh before decide() runs (step 2) |
+| R10 | multi-item draft | untargeted correction (line item with no competency named) | draft unchanged for that item; ask which competency was meant |
 
 ### 5.4 Validator — rules
-- `competencyId` ∈ apprentice's program competency set; else drop the line item.
-- `hours` ∈ (0, 16]; `null` allowed (pending). Quarter-hour granularity enforced by rounding.
-- `workDate`: not future (apprentice tz), within 14-day lookback; else drop → machine re-asks.
-- Merging (`applySlots`): new line item for existing competencyId replaces it (that's how corrections work); `correct_info` with one item + existing multi-item draft where target is ambiguous → machine asks which.
+- `competencyId` ∈ apprentice's program competency set, or `null` (untargeted correction — passes through for `decide()` to disambiguate, R10); unknown ids drop the line item.
+- `hours` ∈ (0, 16]; `null` allowed (pending). Quarter-hour rounding happens **before** the bounds check (16.1 → 16 is kept; 16.2 → 16.25 is dropped). Non-finite values are dropped.
+- `workDate`: not future (apprentice tz — "today" follows the apprentice's clock, not UTC), within 14-day lookback; else drop → machine re-asks.
+- Merging (`applySlots`): new line item for existing competencyId replaces it (that's how corrections work), except a null-hours proposal never erases hours the user already gave; untargeted correction against a multi-item draft → machine asks which (R10).
 
 ### 5.5 Interpreter — the LLM call
 - Model: small/fast tier (Haiku-class), `temperature: 0`, `max_tokens: 400`, forced tool choice on an `interpret` tool whose schema = `Interpretation`.
@@ -312,7 +313,7 @@ The p95 ≤ 5s target leaves headroom above the typical case for one interpreter
 
 ## 9. Testing strategy
 
-1. **Pure core (no mocks needed):** `decide()` — table-driven tests covering R1–R9 and every edge scenario (one-shot, split hours, correction, double YES, expiry). `validateSlots` + `applySlots` — property-ish tests on bounds and merge semantics.
+1. **Pure core (no mocks needed):** `decide()` — table-driven tests covering R1–R10 and every edge scenario (one-shot, split hours, correction, double YES, expiry). `validateSlots` + `applySlots` — property-ish tests on bounds and merge semantics.
 2. **Golden interpreter set:** `fixtures/*.json` of `(context, body) → expected Interpretation`; run against the real model in CI (non-blocking initially), against a `FakeInterpreter` in unit tests.
 3. **Engine lifecycle:** `handleMessage` with in-memory fakes for all five interfaces; assert ordering (6-before-7), lease bounce path, fallback path.
 4. **Thin E2E:** one happy-path test against emulators (Firestore emulator + stubbed Twilio/LLM).
