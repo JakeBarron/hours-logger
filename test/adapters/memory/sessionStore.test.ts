@@ -123,6 +123,34 @@ describe("save", () => {
   });
 });
 
+describe("recentMessages", () => {
+  test("returns the most recent records, oldest first", async () => {
+    const store = new InMemorySessionStore();
+    const convo = await store.acquire("marcus", NOW);
+    await store.save(convo!, [inbound("one"), inbound("two"), inbound("three")]);
+
+    // Oldest first, so the model reads the conversation in the order it happened.
+    expect((await store.recentMessages("marcus", 2)).map((m) => m.body)).toEqual([
+      "two",
+      "three",
+    ]);
+  });
+
+  test("returns everything when fewer records exist than the limit", async () => {
+    const store = new InMemorySessionStore();
+    const convo = await store.acquire("marcus", NOW);
+    await store.save(convo!, [inbound("one")]);
+
+    expect(await store.recentMessages("marcus", 6)).toHaveLength(1);
+  });
+
+  test("returns nothing for an apprentice with no history", async () => {
+    const store = new InMemorySessionStore();
+
+    expect(await store.recentMessages("nobody", 6)).toEqual([]);
+  });
+});
+
 describe("release", () => {
   test("frees the lease for the next message", async () => {
     const store = new InMemorySessionStore();

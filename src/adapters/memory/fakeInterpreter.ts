@@ -11,15 +11,25 @@ import type {
 } from "../../domain/types.js";
 import { InterpreterUnavailable } from "../../domain/types.js";
 
+export interface InterpretCall {
+  body: string;
+  state: Conversation;
+  turns: MessageRecord[];
+}
+
 export class FakeInterpreter implements Interpreter {
+  /** Every call in order — lets tests assert what context the engine handed over. */
+  readonly calls: InterpretCall[] = [];
+
   constructor(private readonly script: Record<string, Interpretation>) {}
 
   async interpret(
     body: string,
-    _state: Conversation,
+    state: Conversation,
     _appr: Apprentice,
-    _turns: MessageRecord[],
+    turns: MessageRecord[],
   ): Promise<Interpretation> {
+    this.calls.push({ body, state, turns });
     const interpretation = this.script[body];
     // Deliberately strict: returning a default here would let a test pass on
     // input nobody meant to exercise.

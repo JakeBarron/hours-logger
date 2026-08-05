@@ -136,6 +136,10 @@ export interface SessionStore {
   // Persists the conversation plus this turn's records (inbound + outbound).
   save(convo: Conversation, messages: MessageRecord[]): Promise<void>;
   release(apprenticeId: string): Promise<void>;
+  // The most recent `limit` records, oldest first — the interpreter's
+  // short-term memory (§5.5). The engine reads these and hands them over: the
+  // interpreter does no reads of its own, which is what keeps it stateless.
+  recentMessages(apprenticeId: string, limit: number): Promise<MessageRecord[]>;
 }
 
 export interface Interpreter {
@@ -182,6 +186,29 @@ export type MissingSlot = "hours" | "competency" | "workDate";
 // Invariant 6: every submission write carries this key, so retries never double-submit.
 export function idempotencyKey(convo: Conversation): string {
   return `${convo.apprenticeId}:${convo.conversationEpoch}:${convo.draftRevision}`;
+}
+
+// Engine step 6: Draft → Submission. A narrowing, not a spread — Draft permits
+// hours: null and an absent workDate, Submission permits neither. R4/R5
+// guarantee the draft is complete before a submit ever fires; this is where
+// that guarantee stops being a convention and starts being enforced.
+export function toSubmission(apprenticeId: string, convo: Conversation): Submission {
+  const { lineItems, workDate } = convo.draft;
+  if (workDate === undefined || lineItems.length === 0) {
+    throw new Error(`incomplete draft cannot be submitted: ${idempotencyKey(convo)}`);
+  }
+  return {
+    apprenticeId,
+    workDate,
+    lineItems: lineItems.map((item) => {
+      if (item.hours === null) {
+        throw new Error(`line item without hours cannot be submitted: ${item.competencyId}`);
+      }
+      return { competencyId: item.competencyId, hours: item.hours };
+    }),
+    source: "sms",
+    idempotencyKey: idempotencyKey(convo),
+  };
 }
 
 export function freshConversation(apprenticeId: string, now: number): Conversation {

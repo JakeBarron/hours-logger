@@ -37,9 +37,9 @@ Read this first — it is the only place that says what actually exists.
 | `src/config/demo.ts` | **Built.** Marcus + the Electrical Level 2 competencies — one definition, shared by the demo and the test fixtures. |
 | `src/handlers/` | **Built.** `HandlerDefinition`, the `submit_ojt_hours` handler, and the registry (`resolveHandler`, `handlerNames`, `DEFAULT_HANDLER`). |
 | `src/engine/menuMode.ts` | **Built.** The keyword/numeric fallback used when the interpreter is down. |
-| `test/` | **Built.** 130 tests: validator, R-table, adapter contracts, registry, menu mode, builders. |
-| `src/engine/handleMessage.ts` | Empty. Next up: the nine-step lifecycle — the last piece before the LLM adapter. |
-| `src/adapters/llm/` | Empty. Anthropic interpreter with the forced tool schema. |
+| `src/engine/handleMessage.ts` | **Built.** The nine-step lifecycle, against the five ports and nothing else. |
+| `test/` | **Built.** 157 tests: validator, R-table, adapter contracts, registry, menu mode, lifecycle, the README conversation. |
+| `src/adapters/llm/` | Empty. Next up: the Anthropic interpreter with the forced tool schema. |
 | `src/local/` | Empty. The interactive REPL — the end-state demo. |
 
 Cloud transport (Firestore, Twilio, gateway, Cloud Tasks) is specified but deliberately never built — see **Deferred by design** below.

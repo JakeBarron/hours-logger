@@ -189,6 +189,21 @@ declare function missingSlots(draft: Draft): MissingSlot[];                  // 
 // guard is its inverse by construction — change one and you must change the other.
 declare function untargetedIsAmbiguous(draft: Draft, slots: ValidatedSlots): boolean;
 
+// ── The engine's own contract (§5.2) ──
+interface EngineDeps {                 // the five ports, and nothing else
+  session: SessionStore; interpreter: Interpreter; responder: Responder;
+  submissions: SubmissionsClient; apprentices: ApprenticeRepo;
+}
+interface InboundTask {
+  apprenticeId: string;                // resolved from phone at the gateway (§5.1)
+  messageSid: string; body: string;
+  receivedAt: number;                  // the engine's clock; passed down as `now`
+}
+// Re-enqueueing a bounced message is the caller's concern (Cloud Tasks 5xx retry;
+// the REPL waits ~750ms).
+type EngineResult = { kind: "handled" } | { kind: "lease_busy" };
+declare function handleMessage(deps: EngineDeps, task: InboundTask): Promise<EngineResult>;
+
 // ── Session helpers (pure; time enters as `now`) ──
 type MissingSlot = "hours" | "competency" | "workDate";
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -209,7 +224,7 @@ interface Submission {
 }
 // The narrowing itself (engine step 6). Throws if the draft is incomplete — that
 // can only happen if R4/R5 have been broken, so it fails loudly rather than
-// writing a malformed submission. Lands with the engine; not built yet.
+// writing a malformed submission.
 declare function toSubmission(apprenticeId: string, convo: Conversation): Submission;
 
 // ── The five module interfaces (stub-friendly by design) ──
@@ -220,6 +235,9 @@ interface SessionStore {
   // Persists the conversation plus this turn's records (inbound + outbound).
   save(convo: Conversation, messages: MessageRecord[]): Promise<void>;
   release(apprenticeId: string): Promise<void>;
+  // Most recent `limit` records, oldest first. The engine reads these and hands
+  // them to the interpreter (§5.5) — the interpreter does no reads of its own.
+  recentMessages(apprenticeId: string, limit: number): Promise<MessageRecord[]>;
 }
 interface Interpreter {
   // turns = the last few MessageRecords, oldest first — the model's short-term memory
@@ -256,8 +274,9 @@ The nine-step lifecycle (numbered comments must appear in code):
                    caller's concern: Cloud Tasks retries on 5xx; the local
                    harness waits ~750ms and retries)
 2 load/refresh   → freshIfExpired(convo)
-3 interpret      → ONE LLM call. On InterpreterUnavailable after 1 retry:
-                   synthesize menu-mode Interpretation (numeric parsing only)
+3 interpret      → ONE LLM call, given session.recentMessages(id, 6) as context.
+                   On InterpreterUnavailable after 1 retry: synthesize menu-mode
+                   Interpretation (numeric parsing only)
 4 validate       → validateSlots(interp.slots, competencies, timezone, now)
 5 decide         → pure state machine
 6 side effect    → if "submit": submissions.write(toSubmission(apprenticeId, next))

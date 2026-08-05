@@ -50,6 +50,11 @@ export class InMemorySessionStore implements SessionStore {
     if (doc) this.docs.set(apprenticeId, { convo: doc.convo });
   }
 
+  async recentMessages(apprenticeId: string, limit: number): Promise<MessageRecord[]> {
+    // Oldest first, so the model reads the conversation in the order it happened.
+    return structuredClone((this.messages.get(apprenticeId) ?? []).slice(-limit));
+  }
+
   // ── Test/demo accessors ──
 
   /** The stored conversation, lease stripped. */

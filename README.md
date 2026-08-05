@@ -86,7 +86,6 @@ src/
   domain/       Pure logic — types, decide(), validateSlots(), applySlots().
                 No I/O, no network, no database. Fully unit-testable.
   engine/       The per-message lifecycle, plus the menu-mode fallback.
-                (menu mode built; handleMessage pending)
   handlers/     Handler registry — routing and the LLM tool schema both
                 derive from it, so adding handlers won't touch the router.
   adapters/     Implementations of the five interfaces the engine depends on:
@@ -99,8 +98,8 @@ test/
   domain/       Table-driven tests for the state machine and validator.
   adapters/     Contract tests the Firestore/Twilio versions must also pass.
   handlers/     Registry routing and the derived handler-name list.
-  engine/       Menu-mode parsing; lifecycle tests once handleMessage lands.
-  fixtures/     Golden dataset: (context, message) → expected interpretation. (empty)
+  engine/       Lifecycle tests and the README conversation, run end-to-end.
+  fixtures/     Golden dataset: (context, message) → expected interpretation.
 
 docs/
   tech-spec.md  Contracts, data model, component specs, behavior rules, build order.
@@ -117,8 +116,8 @@ The fastest path to understanding the system, inside-out — the same order it's
 1. **`src/domain/types.ts`** — the vocabulary. `Conversation` is the durable session; `Interpretation` is the contract the LLM must satisfy; the five port interfaces are the system's seams. Understand these and the data flow follows.
 2. **`src/domain/decide.ts`** — the brain. A pure function `(state, interpretation, slots, competencies, now) → outcome` that owns every flow decision in the system, one visibly ordered branch per behavior rule R1–R10.
 3. **`src/domain/validate.ts`** — the gate. LLM output is a proposal, never a fact: invalid slots are dropped so the machine re-asks.
-4. **`src/engine/handleMessage.ts`** — the nine-step lifecycle for one message: acquire lease → load → interpret → validate → decide → write → persist → reply → release. The middle steps show the LLM quarantined between deterministic gates. *(Not yet built — spec §5.2.)*
-5. **`src/handlers/registry.ts`** — how the system stays open to new conversation types: the engine's dispatch and the LLM tool schema both derive from this one registry. *(Not yet built — spec §2, handler-registry row.)*
+4. **`src/engine/handleMessage.ts`** — the nine-step lifecycle for one message: acquire lease → load → interpret → validate → decide → write → persist → reply → release. The middle steps show the LLM quarantined between deterministic gates.
+5. **`src/handlers/registry.ts`** — how the system stays open to new conversation types: the engine's dispatch and the LLM tool schema both derive from this one registry.
 6. **`src/adapters/llm/interpreter.ts`** — the only non-deterministic component in the system: prompt assembly, schema-enforced output, and the fallback path when the model is unavailable. *(Not yet built — spec §5.5.)*
 
 ---

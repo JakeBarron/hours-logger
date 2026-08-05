@@ -28,6 +28,15 @@ test("returns the canned interpretation for a scripted body", async () => {
   );
 });
 
+test("records each call so tests can assert what context the engine handed over", async () => {
+  const interpreter = new FakeInterpreter({ "8 hours panel wiring": PANEL_WIRING });
+  const state = convo();
+
+  await interpreter.interpret("8 hours panel wiring", state, MARCUS, []);
+
+  expect(interpreter.calls).toEqual([{ body: "8 hours panel wiring", state, turns: [] }]);
+});
+
 test("throws on an unscripted body instead of guessing", async () => {
   const interpreter = new FakeInterpreter({});
 
