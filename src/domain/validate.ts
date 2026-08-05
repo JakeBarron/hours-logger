@@ -21,7 +21,7 @@ const MAX_HOURS = 16;
 export function validateSlots(
   slots: Interpretation["slots"],
   competencies: Competency[],
-  timezone: string, // accepted for §4 signature fidelity; unused — see validWorkDate
+  timezone: string,
   now: number,
 ): ValidatedSlots {
   const known = new Set(competencies.map((c) => c.id));
@@ -35,21 +35,42 @@ export function validateSlots(
       lineItems.push({ competencyId: item.competencyId, hours: null }); // pending
       continue;
     }
+    // NaN/Infinity slip through < > comparisons — guard before arithmetic.
+    if (!Number.isFinite(item.hours)) continue;
     // Round to quarter-hour FIRST, then bounds-check: 16.1 rounds into range; 16.2 doesn't.
     const hours = Math.round(item.hours * 4) / 4;
     if (hours <= 0 || hours > MAX_HOURS) continue;
     lineItems.push({ competencyId: item.competencyId, hours });
   }
 
-  const workDate = validWorkDate(slots.workDate, now);
+  const workDate = validWorkDate(slots.workDate, timezone, now);
   return workDate === undefined ? { lineItems } : { lineItems, workDate };
 }
 
-// Plain UTC-day comparison — a deliberate simplicity tradeoff over a real tz
-// library; the timezone parameter waits on a tz-aware implementation.
-function validWorkDate(raw: string | undefined, now: number): string | undefined {
+// "Today" is computed in the apprentice's timezone: at 8pm in Chicago the UTC
+// day has already rolled over, and hours must not be loggable for a date that
+// hasn't happened locally. Intl is built-in — no tz library needed ("en-CA"
+// formats as ISO yyyy-mm-dd).
+function localToday(timezone: string, now: number): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(new Date(now));
+}
+
+function validWorkDate(
+  raw: string | undefined,
+  timezone: string,
+  now: number,
+): string | undefined {
   if (raw === undefined) return undefined;
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  const day = utcDayOf(raw);
+  if (day === undefined) return undefined;
+  const today = utcDayOf(localToday(timezone, now));
+  if (today === undefined || day > today) return undefined; // future (apprentice tz)
+  if (today - day > LOOKBACK_DAYS * DAY_MS) return undefined; // beyond the lookback
+  return raw;
+}
+
+function utcDayOf(iso: string): number | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (match === null) return undefined;
   const [, y, m, d] = match;
   const day = Date.UTC(Number(y), Number(m) - 1, Number(d));
@@ -58,10 +79,7 @@ function validWorkDate(raw: string | undefined, now: number): string | undefined
   if (roundTrip.getUTCMonth() + 1 !== Number(m) || roundTrip.getUTCDate() !== Number(d)) {
     return undefined;
   }
-  const today = Math.floor(now / DAY_MS) * DAY_MS;
-  if (day > today) return undefined; // future
-  if (today - day > LOOKBACK_DAYS * DAY_MS) return undefined; // beyond the lookback
-  return raw;
+  return day;
 }
 
 // ── applySlots: pure replace-by-competencyId merge (corrections replace, §5.4) ──
@@ -72,17 +90,22 @@ export function applySlots(draft: Draft, slots: ValidatedSlots): Draft {
     if (proposed.competencyId === null) {
       // Untargeted hours ("actually make it 6") are unambiguous only when the
       // draft has exactly one line item; otherwise skip — decide() still sees
-      // the slot in ValidatedSlots and asks which item was meant. An untargeted
-      // item with null hours carries no information and must never erase known hours.
+      // the slot in ValidatedSlots and asks which item was meant (rule R10).
+      // An untargeted item with null hours carries no information and must
+      // never erase known hours.
       if (proposed.hours !== null && lineItems.length === 1) {
         lineItems[0] = { ...lineItems[0], hours: proposed.hours };
       }
       continue;
     }
-    const next = { competencyId: proposed.competencyId, hours: proposed.hours };
     const i = lineItems.findIndex((item) => item.competencyId === proposed.competencyId);
-    if (i === -1) lineItems.push(next);
-    else lineItems[i] = next;
+    if (i === -1) {
+      lineItems.push({ competencyId: proposed.competencyId, hours: proposed.hours });
+    } else if (proposed.hours !== null) {
+      // Replacement is how corrections work — but a null-hours proposal never
+      // erases hours the user already gave us.
+      lineItems[i] = { competencyId: proposed.competencyId, hours: proposed.hours };
+    }
   }
   const workDate = slots.workDate ?? draft.workDate;
   return workDate === undefined ? { lineItems } : { lineItems, workDate };

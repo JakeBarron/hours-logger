@@ -33,14 +33,27 @@ describe("validateSlots", () => {
   });
 
   it.each([
-    { hours: 0, kept: false },
-    { hours: -2, kept: false },
-    { hours: 16.5, kept: false },
-    { hours: 16, kept: true },
-    { hours: null, kept: true }, // pending — the machine will ask for hours
-  ])("hours $hours → kept: $kept", ({ hours, kept }) => {
+    { hours: 0, kept: null },
+    { hours: -2, kept: null },
+    { hours: 16.5, kept: null },
+    { hours: 0.1, kept: null }, // rounds to 0 — the sharpest edge of round-then-bound
+    { hours: NaN, kept: null }, // menu-mode parsing could produce this in-process
+    { hours: Infinity, kept: null },
+    { hours: 16, kept: 16 },
+    { hours: null, kept: null as number | null, keptItem: true }, // pending — machine asks
+  ])("hours $hours → kept: $kept", ({ hours, kept, keptItem }) => {
     const out = validate({ lineItems: [{ competencyId: "wiring", hours }] });
-    expect(out.lineItems.length).toBe(kept ? 1 : 0);
+    if (kept !== null || keptItem) {
+      expect(out.lineItems).toEqual([{ competencyId: "wiring", hours: kept }]);
+    } else {
+      expect(out.lineItems).toEqual([]);
+    }
+  });
+
+  it("does not mutate its input slots", () => {
+    const slots = { lineItems: [{ competencyId: "wiring", hours: 7.13 }] };
+    validate(slots);
+    expect(slots).toEqual({ lineItems: [{ competencyId: "wiring", hours: 7.13 }] });
   });
 
   // Rounding happens BEFORE the bounds check: 16.1 rounds down into range and
@@ -76,6 +89,26 @@ describe("validateSlots", () => {
     const out = validate({});
     expect(out.lineItems).toEqual([]);
     expect("workDate" in out).toBe(false);
+  });
+
+  // 2026-08-05T01:00Z is still 8:00pm on Aug 4 in Chicago: "today" must follow
+  // the apprentice's clock, not UTC — otherwise hours become loggable for a
+  // date that hasn't happened locally, and the oldest legal local date gets
+  // silently dropped into a re-ask loop.
+  describe("timezone boundary (8pm Chicago = 1am next day UTC)", () => {
+    const eveningUtcRollover = Date.UTC(2026, 7, 5, 1, 0, 0);
+    const tzValidate = (workDate: string) =>
+      validateSlots({ workDate }, COMPETENCIES, TZ, eveningUtcRollover);
+
+    it.each([
+      { workDate: "2026-08-05", kept: false, label: "UTC's today, but locally tomorrow" },
+      { workDate: "2026-08-04", kept: true, label: "local today" },
+      { workDate: "2026-07-21", kept: true, label: "14 days before local today" },
+    ])("workDate $workDate ($label) → kept: $kept", ({ workDate, kept }) => {
+      const out = tzValidate(workDate);
+      if (kept) expect(out.workDate).toBe(workDate);
+      else expect("workDate" in out).toBe(false);
+    });
   });
 });
 
@@ -118,7 +151,30 @@ describe("applySlots", () => {
     expect(next.lineItems).toEqual([{ competencyId: "wiring", hours: 8 }]);
   });
 
-  it("skips untargeted hours on a multi-item draft — ambiguous, decide() asks which", () => {
+  it("never lets a TARGETED null-hours item erase known hours either", () => {
+    const next = applySlots(draft, { lineItems: [{ competencyId: "wiring", hours: null }] });
+    expect(next.lineItems).toEqual([{ competencyId: "wiring", hours: 8 }]);
+  });
+
+  it("adds a targeted null-hours item as pending when the competency is new", () => {
+    const next = applySlots(draft, { lineItems: [{ competencyId: "safety", hours: null }] });
+    expect(next.lineItems).toEqual([
+      { competencyId: "wiring", hours: 8 },
+      { competencyId: "safety", hours: null },
+    ]);
+  });
+
+  it("last write wins when one proposal repeats a competencyId", () => {
+    const next = applySlots(draft, {
+      lineItems: [
+        { competencyId: "wiring", hours: 4 },
+        { competencyId: "wiring", hours: 6 },
+      ],
+    });
+    expect(next.lineItems).toEqual([{ competencyId: "wiring", hours: 6 }]);
+  });
+
+  it("skips untargeted hours on a multi-item draft — ambiguous, decide() asks which (R10)", () => {
     const multi: Draft = {
       lineItems: [
         { competencyId: "wiring", hours: 8 },
@@ -126,7 +182,12 @@ describe("applySlots", () => {
       ],
     };
     const next = applySlots(multi, { lineItems: [{ competencyId: null, hours: 6 }] });
-    expect(next.lineItems).toEqual(multi.lineItems);
+    // Literal expectation, not `toEqual(multi.lineItems)` — an in-place mutation
+    // of the input would make that comparison pass vacuously.
+    expect(next.lineItems).toEqual([
+      { competencyId: "wiring", hours: 8 },
+      { competencyId: "safety", hours: 2 },
+    ]);
   });
 
   it("never mutates the input draft", () => {
