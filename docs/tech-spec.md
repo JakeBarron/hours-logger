@@ -248,6 +248,8 @@ Slot-driven rule: *ask for the highest-priority missing slot; if none missing, c
 
 Priority of missing slots: incomplete line item hours → competency (no line items at all) → workDate.
 
+Rows overlap (R1/R2 say "any"; R10 is intent-independent), so **the table is evaluated top-down with one refinement: the first matching rule wins in the order R1 → R2 → R8 → R10 → R5/R6/R7 → R3/R4.** Consequences that order encodes: cancel-in-`submitted` takes R1 (with copy clarifying nothing was un-submitted); help never changes state even in `submitted`; an ambiguous untargeted correction pre-empts both R5 and R6 — a YES that arrives carrying one produces no side effect.
+
 | # | Given state | On | Then |
 |---|---|---|---|
 | R1 | any | `cancel`/`restart` | fresh conversation; acknowledge |
@@ -255,11 +257,11 @@ Priority of missing slots: incomplete line item hours → competency (no line it
 | R3 | `gathering`, slots missing | `provide_info` | merge slots; ask next missing slot |
 | R4 | `gathering`, all slots filled | `provide_info` | → `confirming`; render full confirmation |
 | R5 | `confirming` | `confirm` | → `submitted`; sideEffect `submit`; success reply |
-| R6 | `confirming` | `correct_info` | merge slots; `draftRevision++`; re-render confirmation |
+| R6 | `confirming` | `correct_info` | merge slots; `draftRevision++`; re-render confirmation (a correction that leaves a slot missing returns to `gathering` and asks) |
 | R7 | `confirming` | anything else | re-prompt: "Reply YES to submit, or tell me what to change" |
 | R8 | `submitted` | any new message | fresh conversation; "already submitted ✓" acknowledgment |
 | R9 | expired (`expiresAt` past) | any | treated as fresh before decide() runs (step 2) |
-| R10 | multi-item draft | untargeted correction (line item with no competency named) | draft unchanged for that item; ask which competency was meant |
+| R10 | multi-item draft | untargeted correction (line item with no competency named) | that item is not applied — everything else in the message merges (in `confirming`, bumping `draftRevision`); ask which competency was meant |
 
 ### 5.4 Validator — rules
 - `competencyId` ∈ apprentice's program competency set, or `null` (untargeted correction — passes through for `decide()` to disambiguate, R10); unknown ids drop the line item.
@@ -270,7 +272,8 @@ Priority of missing slots: incomplete line item hours → competency (no line it
 ### 5.5 Interpreter — the LLM call
 - Model: small/fast tier (Haiku-class), `temperature: 0`, `max_tokens: 400`, forced tool choice on an `interpret` tool whose schema = `Interpretation`.
 - Prompt context (assembled fresh per message): apprentice name + program; competency list as closed `{id, name, aliases}` set; `today` + timezone; `conversationState`; current `draft`; last ~6 message turns (passed in by the engine — the interpreter does no reads of its own).
-- Timeout 2.5s; 1 retry; then throw `InterpreterUnavailable` → engine synthesizes a menu-mode interpretation (bare numeric parsing: digits map to menu positions / hours, "YES"/"NO" keywords).
+- **Classification requirement:** a data-bearing message while `status: "confirming"` must be classified `correct_info`, not `provide_info` — R7 drops `provide_info` data in that state by design. The prompt's `conversationState` + `draft` context exists to make this reliable, and the golden fixtures must cover it.
+- Timeout 2.5s; 1 retry; then throw `InterpreterUnavailable` → engine synthesizes a menu-mode interpretation (bare numeric parsing: digits map to menu positions / hours, "YES"/"NO" keywords). A digit answering R10's "which competency?" question resolves through the same main-menu numbering, becoming a targeted correction.
 - Every `(body, interpretation)` pair is persisted (§3) → golden-dataset source for CI evals.
 
 ---
@@ -286,7 +289,9 @@ Priority of missing slots: incomplete line item hours → competency (no line it
 | Stale draft submitted after silence | `expiresAt` TTL + freshIfExpired | Engine step 2 |
 | Worker crash while holding lease | lease expires after 30s; task retry re-acquires | Lease design |
 
-Known gap (accepted for v1): lease gives mutual exclusion, not FIFO. Upgrade path: Pub/Sub ordering keys on `apprenticeId`.
+Known gaps (accepted for v1):
+- The lease gives mutual exclusion, not FIFO. Upgrade path: Pub/Sub ordering keys on `apprenticeId`.
+- The idempotency key does not cover a correction interleaving between a failed submit-persist and its task retry: YES at rev 0 → write `…:0` succeeds but persist fails → a correction processes first (no FIFO), bumping to rev 1 → the retried YES submits `…:1`. Two submissions land. Consequence of the no-FIFO gap above; same upgrade path closes both.
 
 ---
 

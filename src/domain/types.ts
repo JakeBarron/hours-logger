@@ -51,7 +51,8 @@ export type HandlerName = "submit_ojt_hours";
 export interface Conversation {
   apprenticeId: string;
   status: "gathering" | "confirming" | "submitted";
-  activeHandler: HandlerName | null; // set by decide() from interp.handler
+  activeHandler: HandlerName | null; // the engaged handler sets its own name;
+  // interp.handler is consumed by the engine's registry dispatch, not decide()
   draft: Draft;
   draftRevision: number; // bumped on corrections; feeds the idempotency key
   // Epoch ms stamped at fresh-conversation creation; distinguishes submissions
@@ -159,7 +160,10 @@ export interface SubmissionsClient {
 export interface ApprenticeRepo {
   byPhone(phoneE164: string): Promise<Apprentice | null>;
   byId(id: string): Promise<Apprentice>;
-  competencies(programId: string): Promise<Competency[]>; // mirrors programs/{id}/competencies
+  // Mirrors programs/{id}/competencies. MUST return a stable, deterministic
+  // order across calls: menu numbering and menu-mode digit parsing both map
+  // positions to competencies, on different turns from different fetches.
+  competencies(programId: string): Promise<Competency[]>;
 }
 
 export class InterpreterUnavailable extends Error {
