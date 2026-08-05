@@ -16,7 +16,9 @@ export interface Apprentice {
   phoneE164: string;
   name: string;
   programId: string;
+  programName: string; // denormalized: reply copy needs "Electrical Level 2", not an id
   timezone: string; // IANA, e.g. "America/Chicago"
+  status: "active" | "inactive"; // inactive apprentices are refused at the gateway
 }
 
 // ── The draft under construction (embedded in Conversation) ──
@@ -28,26 +30,40 @@ export interface LineItem {
   hours: number | null;
 }
 
+// Merging is replace-by-competencyId only; removing a line item is deliberately
+// inexpressible in v1 (cancel and restart instead).
 export interface Draft {
   lineItems: LineItem[];
   workDate?: string; // ISO yyyy-mm-dd
 }
 
+// What the LLM may propose: competencyId is null when the user didn't name a
+// target ("actually make it 6") — the state machine asks which item they meant.
+export interface ProposedLineItem {
+  competencyId: string | null;
+  hours: number | null;
+}
+
 // ── The durable session: conversations/{apprenticeId}, one active per apprentice (§3) ──
+
+export type HandlerName = "submit_ojt_hours";
 
 export interface Conversation {
   apprenticeId: string;
   status: "gathering" | "confirming" | "submitted";
-  activeHandler: string | null; // "submit_ojt_hours" | null
+  activeHandler: HandlerName | null; // set by decide() from interp.handler
   draft: Draft;
   draftRevision: number; // bumped on corrections; feeds the idempotency key
   // Epoch ms stamped at fresh-conversation creation; distinguishes submissions
-  // across conversations (feeds the idempotency key).
+  // across conversations (feeds the idempotency key). One clock feeds this:
+  // the engine's, passed down through acquire().
   conversationEpoch: number;
   lastInboundAt: number; // epoch ms
   expiresAt: number; // lastInboundAt + 24h; Firestore TTL field
-  lock?: { leaseUntil: number }; // per-conversation lease
 }
+// Note: the per-conversation lease (§6) is deliberately NOT on this type.
+// It is the session store's private concern — domain code must never see it,
+// and freshConversation() must never be able to drop it.
 
 // ── LLM output contract (enforced via tool-call schema, never parsed from prose) ──
 
@@ -62,17 +78,19 @@ export type Intent =
 
 export interface Interpretation {
   intent: Intent;
-  handler: "submit_ojt_hours" | null;
+  handler: HandlerName | null;
   slots: {
-    lineItems?: LineItem[];
+    lineItems?: ProposedLineItem[];
     workDate?: string; // model resolves "yesterday" → ISO using injected today+tz
   };
 }
 
 // ── Validator output: the LLM's proposal with anything unreal dropped ──
 
+// Dropping is silent by design (invariant 4): the state machine re-asks for
+// whatever is still missing rather than surfacing "that date was invalid".
 export interface ValidatedSlots {
-  lineItems: LineItem[]; // invalid entries dropped
+  lineItems: ProposedLineItem[]; // invalid entries dropped
   workDate?: string; // dropped if invalid
 }
 
@@ -87,23 +105,46 @@ export interface Outcome {
 // ── Audit log + dedupe + eval mining: conversations/{apprenticeId}/messages/{messageSid} (§3) ──
 
 export interface MessageRecord {
+  messageSid: string; // document id; outbound replies use `${inboundSid}:reply`
   direction: "inbound" | "outbound";
   body: string;
   receivedAt: number;
   interpretation?: Interpretation; // inbound only; the LLM's raw JSON
+  source?: "llm" | "menu"; // inbound only; menu-mode rows are excluded from eval mining
   llmLatencyMs?: number;
+}
+
+// ── The submission payload (§3 existing write path) ──
+
+// Hours are non-null here by construction: only a complete, confirmed draft
+// may become a Submission.
+export interface Submission {
+  apprenticeId: string;
+  workDate: string;
+  lineItems: Array<{ competencyId: string; hours: number }>;
+  source: "sms";
+  idempotencyKey: string;
 }
 
 // ── The five ports (stub-friendly by design; adapters implement, engine consumes) ──
 
 export interface SessionStore {
-  acquire(apprenticeId: string): Promise<Conversation | null>; // null = lease held
-  save(convo: Conversation, msg: MessageRecord): Promise<void>;
+  // Returns the conversation, creating a fresh one if none exists (`now` feeds
+  // conversationEpoch). Returns null only when another worker holds the lease.
+  acquire(apprenticeId: string, now: number): Promise<Conversation | null>;
+  // Persists the conversation plus this turn's records (inbound + outbound).
+  save(convo: Conversation, messages: MessageRecord[]): Promise<void>;
   release(apprenticeId: string): Promise<void>;
 }
 
 export interface Interpreter {
-  interpret(body: string, state: Conversation, appr: Apprentice): Promise<Interpretation>;
+  // turns = the last few MessageRecords, oldest first — the model's short-term memory
+  interpret(
+    body: string,
+    state: Conversation,
+    appr: Apprentice,
+    turns: MessageRecord[],
+  ): Promise<Interpretation>;
   // throws InterpreterUnavailable on timeout/outage → caller falls back to menu mode
 }
 
@@ -112,7 +153,7 @@ export interface Responder {
 }
 
 export interface SubmissionsClient {
-  write(c: Conversation, key: string): Promise<void>;
+  write(submission: Submission): Promise<void>; // duplicate idempotencyKey = no-op
 }
 
 export interface ApprenticeRepo {
@@ -123,11 +164,16 @@ export interface ApprenticeRepo {
 
 export class InterpreterUnavailable extends Error {
   override name = "InterpreterUnavailable";
+  constructor(message = "interpreter unavailable") {
+    super(message);
+  }
 }
 
 // ── Helpers ──
 
 export const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+export type MissingSlot = "hours" | "competency" | "workDate";
 
 // Invariant 6: every submission write carries this key, so retries never double-submit.
 export function idempotencyKey(convo: Conversation): string {
@@ -145,4 +191,14 @@ export function freshConversation(apprenticeId: string, now: number): Conversati
     lastInboundAt: now,
     expiresAt: now + SESSION_TTL_MS,
   };
+}
+
+// Every inbound message extends the session's life (engine step 2).
+export function touch(convo: Conversation, now: number): Conversation {
+  return { ...convo, lastInboundAt: now, expiresAt: now + SESSION_TTL_MS };
+}
+
+// R9: an expired conversation is treated as fresh before decide() ever sees it.
+export function freshIfExpired(convo: Conversation, now: number): Conversation {
+  return now >= convo.expiresAt ? freshConversation(convo.apprenticeId, now) : convo;
 }

@@ -73,7 +73,9 @@ interface Conversation {
                                        // distinguishes submissions across conversations (feeds idempotency key)
   lastInboundAt: number;               // epoch ms
   expiresAt: number;                   // lastInboundAt + 24h; Firestore TTL field
-  lock?: { leaseUntil: number };       // per-conversation lease
+  lock?: { leaseUntil: number };       // per-conversation lease — STORAGE-LEVEL ONLY:
+                                       // managed inside the session store, never exposed
+                                       // to domain code (so pure code can't drop it)
 }
 ```
 
@@ -81,17 +83,19 @@ interface Conversation {
 
 ```typescript
 interface MessageRecord {
+  messageSid: string;                  // document id; outbound replies use `${inboundSid}:reply`
   direction: "inbound" | "outbound";
   body: string;
   receivedAt: number;
   interpretation?: Interpretation;     // inbound only; the LLM's raw JSON
+  source?: "llm" | "menu";             // inbound only; menu-mode rows excluded from eval mining
   llmLatencyMs?: number;
 }
 ```
-Creation of this doc (create-if-absent, keyed by Twilio `MessageSid`) IS the inbound dedupe mechanism.
+Creation of this doc (create-if-absent, keyed by Twilio `MessageSid`) IS the inbound dedupe mechanism. Each processed turn writes two records: the inbound message (with its interpretation) and the outbound reply.
 
 ### Existing collections (read-only to us)
-- `apprentices/{id}`: `phoneE164` (unique, indexed), `name`, `programId`, `timezone`, `status`. Phone → apprentice lookup is the auth mechanism.
+- `apprentices/{id}`: `phoneE164` (unique, indexed), `name`, `programId`, `programName` (denormalized for reply copy), `timezone`, `status`. Phone → apprentice lookup is the auth mechanism; inactive apprentices are refused.
 - `programs/{id}/competencies/{id}`: `name`, `aliases[]`, `requiredHours`.
 
 ### Existing write path
@@ -110,7 +114,9 @@ interface Apprentice {
   phoneE164: string;
   name: string;
   programId: string;
+  programName: string;                 // denormalized: reply copy needs the name, not an id
   timezone: string;                    // IANA, e.g. "America/Chicago"
+  status: "active" | "inactive";
 }
 interface Competency {
   id: string;
@@ -125,6 +131,11 @@ interface Draft {
   lineItems: LineItem[];
   workDate?: string;                   // ISO yyyy-mm-dd
 }
+// What the LLM may propose: competencyId is null when the user didn't name a
+// target ("actually make it 6") — the state machine asks which item they meant.
+interface ProposedLineItem { competencyId: string | null; hours: number | null }
+
+type HandlerName = "submit_ojt_hours";  // the registry in src/handlers/ is keyed by this
 
 // ── LLM output contract (enforced via tool-call schema, never parsed from prose) ──
 type Intent =
@@ -136,17 +147,17 @@ type Intent =
 
 interface Interpretation {
   intent: Intent;
-  handler: "submit_ojt_hours" | null;
+  handler: HandlerName | null;
   slots: {
-    lineItems?: Array<{ competencyId: string; hours: number | null }>;
+    lineItems?: ProposedLineItem[];
     workDate?: string;                 // model resolves "yesterday" → ISO using injected today+tz
   };
 }
 
 // ── Validator output ──
 interface ValidatedSlots {
-  lineItems: Array<{ competencyId: string; hours: number | null }>; // invalid entries dropped
-  workDate?: string;                                                 // dropped if invalid
+  lineItems: ProposedLineItem[];       // invalid entries dropped
+  workDate?: string;                   // dropped if invalid
 }
 
 // ── State machine output ──
@@ -170,18 +181,32 @@ declare function validateSlots(
 declare function applySlots(draft: Draft, slots: ValidatedSlots): Draft;      // replace-by-competencyId merge
 declare function missingSlots(draft: Draft): Array<"hours" | "competency" | "workDate">; // priority order, §5.3
 
+// ── The submission payload (the §3 write path, typed) ──
+// Hours are non-null by construction: only a complete, confirmed draft becomes a Submission.
+interface Submission {
+  apprenticeId: string;
+  workDate: string;
+  lineItems: Array<{ competencyId: string; hours: number }>;
+  source: "sms";
+  idempotencyKey: string;
+}
+
 // ── The five module interfaces (stub-friendly by design) ──
 interface SessionStore {
-  acquire(apprenticeId: string): Promise<Conversation | null>;  // null = lease held
-  save(convo: Conversation, msg: MessageRecord): Promise<void>;
+  // Returns the conversation, creating a fresh one if none exists (`now` feeds
+  // conversationEpoch). Returns null only when another worker holds the lease.
+  acquire(apprenticeId: string, now: number): Promise<Conversation | null>;
+  // Persists the conversation plus this turn's records (inbound + outbound).
+  save(convo: Conversation, messages: MessageRecord[]): Promise<void>;
   release(apprenticeId: string): Promise<void>;
 }
 interface Interpreter {
-  interpret(body: string, state: Conversation, appr: Apprentice): Promise<Interpretation>;
+  // turns = the last few MessageRecords, oldest first — the model's short-term memory
+  interpret(body: string, state: Conversation, appr: Apprentice, turns: MessageRecord[]): Promise<Interpretation>;
   // throws InterpreterUnavailable on timeout/outage → caller falls back to menu mode
 }
 interface Responder { send(phoneE164: string, body: string): Promise<void>; }
-interface SubmissionsClient { write(c: Conversation, key: string): Promise<void>; }
+interface SubmissionsClient { write(submission: Submission): Promise<void>; }  // duplicate key = no-op
 interface ApprenticeRepo {
   byPhone(phoneE164: string): Promise<Apprentice | null>;
   byId(id: string): Promise<Apprentice>;
@@ -243,7 +268,7 @@ Priority of missing slots: incomplete line item hours → competency (no line it
 
 ### 5.5 Interpreter — the LLM call
 - Model: small/fast tier (Haiku-class), `temperature: 0`, `max_tokens: 400`, forced tool choice on an `interpret` tool whose schema = `Interpretation`.
-- Prompt context (assembled fresh per message): apprentice name + program; competency list as closed `{id, name, aliases}` set; `today` + timezone; `conversationState`; current `draft`; last ~6 message turns.
+- Prompt context (assembled fresh per message): apprentice name + program; competency list as closed `{id, name, aliases}` set; `today` + timezone; `conversationState`; current `draft`; last ~6 message turns (passed in by the engine — the interpreter does no reads of its own).
 - Timeout 2.5s; 1 retry; then throw `InterpreterUnavailable` → engine synthesizes a menu-mode interpretation (bare numeric parsing: digits map to menu positions / hours, "YES"/"NO" keywords).
 - Every `(body, interpretation)` pair is persisted (§3) → golden-dataset source for CI evals.
 
@@ -278,7 +303,7 @@ The p95 ≤ 5s target leaves headroom above the typical case for one interpreter
 |---|---|
 | LLM timeout/outage | menu-mode fallback (numeric-only parsing); feature degrades, never dies |
 | Firestore txn contention | task retry via queue; lease serializes |
-| Twilio send failure | retry send ×2; state already persisted, so a task-level retry must NOT re-run the LLM. Check: an outbound `MessageRecord` written under this inbound `MessageSid`'s processing (§3) already exists → skip steps 3–7, resend only |
+| Twilio send failure | retry send ×2; state already persisted, so a task-level retry must NOT re-run the LLM. Check: an outbound `MessageRecord` written under this inbound `MessageSid`'s processing (§3) already exists → skip steps 3–7, resend only. (The message lookup this needs lands with the cloud transport, M5.) |
 | Submission write failure | state not advanced (step 6 before 7); task retry re-runs idempotently |
 | Unknown phone | generic no-PII reply, log, honor STOP/HELP |
 | Invalid LLM output vs schema | API-level schema enforcement retries once; then treat as `unknown` intent |
