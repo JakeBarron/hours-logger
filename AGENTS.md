@@ -65,7 +65,7 @@ These are load-bearing. Violating one is a design regression, not a style issue 
 ## Keep in sync
 
 - Changing the `Interpretation` shape means updating: the LLM tool schema in `adapters/llm/schema.ts`, the fixtures in `test/fixtures/`, and tech-spec §4 — in the same PR.
-- Adding a handler means adding config to `src/handlers/` only. If it requires editing the router, the registry abstraction has failed — fix that instead.
+- Adding a handler means adding its name to `HandlerName` in `src/domain/types.ts` and its config to `src/handlers/` — nothing else. If it requires editing the engine's dispatch, the registry abstraction has failed — fix that instead.
 - Changing state machine behavior means updating the R-table in tech-spec §5.3.
 - Changing anything a doc describes means updating the doc — run the checks in `.claude/agents/docs.md`.
 
