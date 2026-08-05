@@ -10,23 +10,53 @@ That changes how you write code here:
 
 - **Every file is a teaching artifact.** Small files, no cleverness, no speculative abstraction. The decision logic in `decide()` should fit on one screen.
 - **If a change makes a file harder to read aloud, it's wrong** — even if it's more general, more efficient, or more idiomatic somewhere else.
-- **Name things as the spec names them** — `Conversation`, `Interpretation`, `Draft`, `Outcome`, `decide`, `applySlots`, `validateSlots`, `missingSlots`, `acquire`/`release`. The spec and the code are the same document in two forms; consistency matters more than personal preference.
+- **Name things as the spec names them** — `Conversation`, `Interpretation`, `Draft`, `Outcome`, `Submission`, `decide`, `applySlots`, `validateSlots`, `missingSlots`, `acquire`/`release`. The spec and the code are the same document in two forms; consistency matters more than personal preference.
 - **Simple beats complete.** Deferred scope stays deferred (see the end of this file). Don't add configuration, options, or layers for futures the spec has already chosen not to build yet.
 
 ## Commands
 
 ```
-npm test              # full suite (live LLM tests auto-skip without ANTHROPIC_API_KEY)
+npm test              # full suite
 npm test -- --watch   # watch mode (use this while developing)
 npm run typecheck     # tsc --noEmit, strict
-npm run dev           # the interactive CLI demo (src/local)
+npm run dev           # the interactive CLI demo — NOT YET BUILT (src/local is empty)
 ```
 
 There is deliberately **no linter**: strict TypeScript plus a small, read-everything codebase covers it, and a lint config is one more file that teaches nothing. Never claim tests pass without running them.
 
+## Where the build stands
+
+Read this first — it is the only place that says what actually exists.
+
+| Area | State |
+|---|---|
+| `src/domain/types.ts` | **Built.** All contracts and the five ports. |
+| `src/domain/validate.ts` | **Built.** `validateSlots`, `applySlots`, `missingSlots`, `untargetedIsAmbiguous`. |
+| `src/domain/decide.ts` | **Built.** The R1–R10 state machine and all reply copy. |
+| `test/domain/` | **Built.** 77 tests: validator suite, R-table suite, builders. |
+| `src/adapters/memory/` | Empty. Next up: the in-memory session store (lease semantics), then submissions / apprentice repo / responder / fake interpreter. |
+| `src/handlers/`, `src/engine/` | Empty. Registry + menu-mode, then `handleMessage`'s nine-step lifecycle. |
+| `src/adapters/llm/` | Empty. Anthropic interpreter with the forced tool schema. |
+| `src/config/`, `src/local/` | Empty. Demo seed data, then the interactive REPL — the end-state demo. |
+
+Cloud transport (Firestore, Twilio, gateway, Cloud Tasks) is specified but deliberately never built — see **Deferred by design** below.
+
+## How work lands here
+
+The owner reviews and approves everything. Follow this loop exactly:
+
+1. **One concept per PR.** A handful of files, a plain-language body, and a **"How to test"** section with exact commands. Prefer more small PRs over fewer large ones — a PR the owner can't verify quickly has failed regardless of its correctness.
+2. **Test-first for domain logic.** Commit the red suite, then the implementation that turns it green, so the history shows the TDD.
+3. **Run one adversarial review agent** (Opus) against every PR immediately after opening it — before telling the owner it exists. It reviews the diff against this file's invariants and the spec. Post a condensed findings table as a PR comment with `gh pr comment`.
+4. **Fix gating findings on the same branch** before announcing. Surface genuine judgment calls to the owner instead of deciding silently.
+5. **Only then announce the PR.** Never announce one whose review hasn't run — the owner merges fast, and a fix that lands after the merge is a fix that lands nowhere.
+6. **Never merge.** The owner merges. Wait for confirmation before starting the next PR.
+
+Spec changes ride along: if a review finding or an implementation decision changes behavior, the tech-spec edit belongs in the same PR (see **Keep in sync**).
+
 ## Repository shape
 
-One TypeScript package. `src/domain/` defines all types and the five port interfaces (`SessionStore`, `Interpreter`, `Responder`, `SubmissionsClient`, `ApprenticeRepo`); `src/engine/` runs the per-message lifecycle against those ports and nothing else — **the engine must stay callable with nothing but the five ports**. `src/adapters/memory/` and `src/adapters/llm/` implement them today; the Firestore/Twilio/queue/gateway pieces are fully specified (tech-spec §5.1, §3, §6) and deliberately not built. `src/local/` is the interactive demo harness; `src/config/` is seed data for it.
+One TypeScript package. `src/domain/` defines all types and the five port interfaces (`SessionStore`, `Interpreter`, `Responder`, `SubmissionsClient`, `ApprenticeRepo`); `src/engine/` runs the per-message lifecycle against those ports and nothing else — **the engine must stay callable with nothing but the five ports**. `src/adapters/memory/` and `src/adapters/llm/` are where those ports get implemented; the Firestore/Twilio/queue/gateway pieces are fully specified (tech-spec §5.1, §3, §6) and deliberately not built. `src/local/` is the interactive demo harness; `src/config/` is seed data for it. (What of this exists today is in **Where the build stands**.)
 
 ## Architecture in one paragraph
 
