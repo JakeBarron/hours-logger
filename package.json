@@ -1,0 +1,23 @@
+{
+  "name": "hours-logger",
+  "version": "0.1.0",
+  "description": "Conversational SMS assistant for logging apprenticeship OJT hours — LLM as stateless interpreter, deterministic state machine owns the compliance write path",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "dev": "tsx src/local/index.ts"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^26.1.2",
+    "tsx": "^4.23.5",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.10"
+  }
+}
