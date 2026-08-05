@@ -1,6 +1,6 @@
 # Tech Spec: Conversational SMS Assistant for OJT Hours
 
-**Status:** Draft v1 · **Scope:** Submit OJT Hours handler only · **Stack:** Node.js + TypeScript, GCP (Cloud Run, Cloud Tasks, Firestore), Twilio, hosted LLM API
+**Status:** v1.1 · **Scope:** Submit OJT Hours handler only · **Build:** local-first — the pure core, engine, LLM interpreter, and CLI demo (§10 M0–M4, plus the interpreter pulled forward from M5); cloud transport (gateway, Cloud Tasks, Firestore, Twilio) is specified here but deliberately deferred · **Stack:** Node.js + TypeScript, GCP (Cloud Run, Cloud Tasks, Firestore), Twilio, hosted LLM API
 
 This spec is written to be implementable incrementally. Components are ordered so the pure core (types → state machine → validator) can be built and tested with zero infrastructure, then wrapped outward with the interpreter, session store, and transport. See §10 for the recommended build order.
 
@@ -48,8 +48,10 @@ flowchart LR
 | Session Store (module) | Load/save/lock the conversation document | Business logic |
 | Interpreter (module) | The single LLM call; prompt assembly; schema-enforced output; timeout + fallback signal | Deciding what happens next |
 | Validator (module) | Check LLM proposals against real program data | Talking to the user |
-| State Machine (`decide`) | Pure `(state, interp, slots) → outcome`; owns all flow decisions and reply selection | I/O of any kind |
+| State Machine (`decide`) | Pure `(state, interp, slots, competencies, now) → outcome`; owns all flow decisions and reply selection | I/O of any kind |
+| Handler registry (`src/handlers/`) | Map handler name → `decide` implementation; the engine dispatches through it and the LLM tool schema derives its handler enum from it | Conversation logic |
 | Submissions client | Idempotent write to existing submissions path | Approval workflow |
+| Demo config (`src/config/`) | Seed apprentice + competency data for local runs and tests | Anything at runtime in production |
 
 ---
 
@@ -67,6 +69,8 @@ interface Conversation {
     workDate?: string;                 // ISO yyyy-mm-dd
   };
   draftRevision: number;               // bumped on corrections; feeds idempotency key
+  conversationEpoch: number;           // epoch ms stamped when this conversation was created fresh;
+                                       // distinguishes submissions across conversations (feeds idempotency key)
   lastInboundAt: number;               // epoch ms
   expiresAt: number;                   // lastInboundAt + 24h; Firestore TTL field
   lock?: { leaseUntil: number };       // per-conversation lease
@@ -100,6 +104,28 @@ Creation of this doc (create-if-absent, keyed by Twilio `MessageSid`) IS the inb
 These types are the seams between every component. Build them first.
 
 ```typescript
+// ── Reference data (mirrors the read-only Firestore collections in §3) ──
+interface Apprentice {
+  id: string;
+  phoneE164: string;
+  name: string;
+  programId: string;
+  timezone: string;                    // IANA, e.g. "America/Chicago"
+}
+interface Competency {
+  id: string;
+  name: string;
+  aliases: string[];
+  requiredHours: number;
+}
+
+// ── The draft under construction (embedded in Conversation, §3) ──
+interface LineItem { competencyId: string; hours: number | null }  // null = pending
+interface Draft {
+  lineItems: LineItem[];
+  workDate?: string;                   // ISO yyyy-mm-dd
+}
+
 // ── LLM output contract (enforced via tool-call schema, never parsed from prose) ──
 type Intent =
   | "provide_info"   // user supplied data (possibly partial, possibly everything)
@@ -130,6 +156,20 @@ interface Outcome {
   sideEffect?: "submit";
 }
 
+// ── The pure domain functions ──
+// Time enters as a parameter — domain code never calls Date.now().
+// Competencies are passed in because reply copy needs names, not just ids.
+declare function decide(
+  convo: Conversation, interp: Interpretation, slots: ValidatedSlots,
+  competencies: Competency[], now: number,
+): Outcome;
+declare function validateSlots(
+  slots: Interpretation["slots"], competencies: Competency[],
+  timezone: string, now: number,
+): ValidatedSlots;
+declare function applySlots(draft: Draft, slots: ValidatedSlots): Draft;      // replace-by-competencyId merge
+declare function missingSlots(draft: Draft): Array<"hours" | "competency" | "workDate">; // priority order, §5.3
+
 // ── The five module interfaces (stub-friendly by design) ──
 interface SessionStore {
   acquire(apprenticeId: string): Promise<Conversation | null>;  // null = lease held
@@ -145,6 +185,7 @@ interface SubmissionsClient { write(c: Conversation, key: string): Promise<void>
 interface ApprenticeRepo {
   byPhone(phoneE164: string): Promise<Apprentice | null>;
   byId(id: string): Promise<Apprentice>;
+  competencies(programId: string): Promise<Competency[]>;  // mirrors programs/{id}/competencies
 }
 ```
 
@@ -162,11 +203,13 @@ interface ApprenticeRepo {
 ### 5.2 Conversation Engine (`POST /tasks/process`)
 The nine-step lifecycle (numbered comments must appear in code):
 ```
-1 acquire lease  → null? re-enqueue task (delay ~750ms) and return
+1 acquire lease  → null? signal lease_busy and return (re-enqueueing is the
+                   caller's concern: Cloud Tasks retries on 5xx; the local
+                   harness waits ~750ms and retries)
 2 load/refresh   → freshIfExpired(convo)
 3 interpret      → ONE LLM call. On InterpreterUnavailable after 1 retry:
                    synthesize menu-mode Interpretation (numeric parsing only)
-4 validate       → validateSlots(interp.slots, apprentice)
+4 validate       → validateSlots(interp.slots, competencies, timezone, now)
 5 decide         → pure state machine
 6 side effect    → if "submit": submissions.write(next, idempotencyKey)
 7 persist        → session.save(next, messageRecord)
@@ -223,7 +266,9 @@ Known gap (accepted for v1): lease gives mutual exclusion, not FIFO. Upgrade pat
 
 ## 7. Latency budget (p95 target ≤ 5s)
 
-Gateway ≤ 300ms → queue hop 100–300ms → lease+load ~50ms → LLM 800–2000ms → decide+persist ~100ms → Twilio send 200–500ms ⇒ **~1.5–3.2s typical**. Min instances ≥ 1 on both services (predictable Monday bursts).
+Typical case: gateway ≤ 300ms → queue hop 100–300ms → lease+load ~50ms → LLM 800–2000ms → decide+persist ~100ms → Twilio send 200–500ms ⇒ **~1.5–3.2s**.
+
+The p95 ≤ 5s target leaves headroom above the typical case for one interpreter retry, a lease bounce, or a cold model. Min instances ≥ 1 on both services (predictable Monday bursts) keeps cold starts out of the tail.
 
 ---
 
@@ -233,7 +278,7 @@ Gateway ≤ 300ms → queue hop 100–300ms → lease+load ~50ms → LLM 800–2
 |---|---|
 | LLM timeout/outage | menu-mode fallback (numeric-only parsing); feature degrades, never dies |
 | Firestore txn contention | task retry via queue; lease serializes |
-| Twilio send failure | retry send ×2; state already persisted, so a task-level retry must NOT re-run the LLM (check: outbound message record exists → resend only) |
+| Twilio send failure | retry send ×2; state already persisted, so a task-level retry must NOT re-run the LLM. Check: an outbound `MessageRecord` written under this inbound `MessageSid`'s processing (§3) already exists → skip steps 3–7, resend only |
 | Submission write failure | state not advanced (step 6 before 7); task retry re-runs idempotently |
 | Unknown phone | generic no-PII reply, log, honor STOP/HELP |
 | Invalid LLM output vs schema | API-level schema enforcement retries once; then treat as `unknown` intent |
@@ -249,16 +294,16 @@ Gateway ≤ 300ms → queue hop 100–300ms → lease+load ~50ms → LLM 800–2
 
 ---
 
-## 10. Build order (designed for incremental pairing)
+## 10. Build order (designed for incremental delivery)
 
 Each milestone compiles, runs, and is demonstrable on its own. No credentials or GCP access needed until M5.
 
-- **M0 — Skeleton (5 min):** repo init, `tsconfig`, vitest/jest, folder layout: `src/domain` (types, decide, validate), `src/engine`, `src/gateway`, `src/adapters`, `test/`.
-- **M1 — Types + contracts (10 min):** everything in §4. This is the whole design expressed as code; talk through it while typing.
-- **M2 — State machine TDD (20 min):** `decide()` + `applySlots` + `missingSlots`, driven by the R-table. Start with happy path R3→R4→R5, then add the one-shot and double-YES tests. *This is the highest-value 20 minutes — it proves the control-flow thesis in runnable code.*
-- **M3 — Validator (5 min):** `validateSlots` + tests for bounds and drop-don't-error semantics.
-- **M4 — Engine loop with fakes (15 min):** `handleMessage` against `InMemorySessionStore`, `FakeInterpreter` (canned Interpretations keyed by input text), `CapturingResponder`. Demo: feed the 5-turn Marcus conversation through it in a test and assert the replies.
-- **M5 — Real adapters (stretch/afterwards):** Firestore session store w/ lease txn; Anthropic-SDK interpreter w/ tool schema; Twilio responder; gateway with signature verify.
+- **M0 — Skeleton:** repo init, `tsconfig`, vitest, folder layout: `src/domain` (types, decide, validate), `src/engine`, `src/adapters`, `test/`.
+- **M1 — Types + contracts:** everything in §4. This is the whole design expressed as code.
+- **M2 — State machine TDD:** `decide()` + `applySlots` + `missingSlots`, driven by the R-table. Happy path R3→R4→R5 first, then the one-shot and double-YES tests. *This is the highest-value milestone — it proves the control-flow thesis in runnable code.*
+- **M3 — Validator:** `validateSlots` + tests for bounds and drop-don't-error semantics.
+- **M4 — Engine loop with fakes:** `handleMessage` against `InMemorySessionStore`, `FakeInterpreter` (canned Interpretations keyed by input text), `CapturingResponder`. The 5-turn Marcus conversation runs through it in a test asserting the replies.
+- **M5 — Real adapters:** the LLM interpreter (Anthropic SDK with tool schema) is **pulled forward and built** — it is the demo. Deliberately deferred: Firestore session store w/ lease txn, Twilio responder, gateway with signature verify, Cloud Tasks queue. Their behavior is fully specified in §5.1, §3, and §6; every one implements an existing §4 port, so adding them touches no code above the adapter layer.
 
 Stub-first rule: every adapter implements a §4 interface, so fakes and real implementations are interchangeable — the session never blocks on infrastructure.
 

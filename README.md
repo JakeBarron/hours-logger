@@ -2,7 +2,7 @@
 
 A conversational SMS assistant that lets apprentices log On-the-Job Training (OJT) hours by text message. An LLM interprets free-text messages into structured data; a deterministic state machine owns the conversation flow, confirms with the user, and writes the submission for supervisor approval.
 
-> **Status:** scaffold only — structure and docs are in place, no implementation yet. See [Roadmap](#roadmap).
+> **Status:** implementation in progress, landing as reviewed PRs — pure core → engine → LLM interpreter → local CLI demo. Cloud transport (Twilio/GCP) is fully specified in the [tech spec](docs/tech-spec.md) and deliberately not deployed; the demo target is the local runner. See [Roadmap](#roadmap).
 
 ---
 
@@ -38,6 +38,25 @@ Every inbound message triggers exactly one LLM call whose only job is turning fr
 
 This matters because OJT hours are a compliance write path. Every transition needs to be reproducible and auditable — *"the model decided to submit"* is not an acceptable audit entry. It also keeps the core unit-testable with zero LLM calls, bounds latency to one model call per message, and allows graceful degradation: if the LLM is unavailable, the same state machine runs a numbered-menu mode.
 
+**The system:**
+
+```mermaid
+flowchart LR
+    A["Apprentice's phone"] -->|SMS| T["Twilio"]
+    T -->|"webhook POST"| G["SMS Gateway<br/>(Cloud Run)"]
+    G -->|enqueue| Q["Cloud Tasks"]
+    Q -->|"invoke per message"| E["Conversation Engine<br/>(Cloud Run)"]
+    E <-->|"session state + lease"| F[("Firestore")]
+    E -->|"1 structured call/msg"| L["LLM API"]
+    E -->|reply| TW["Twilio REST API"]
+    E -->|"on confirm"| S["Submissions service (existing)"]
+
+    style E stroke-width:3px
+    style L stroke-width:3px
+```
+
+The local build covers the **engine** and the **LLM interpreter**; the transport edge (Twilio, gateway, Cloud Tasks) and Firestore are specified in the tech spec but deliberately deferred — in-memory adapters stand in behind the same interfaces.
+
 **Flow of a single message:**
 
 ```
@@ -46,7 +65,7 @@ SMS → Twilio → gateway (auth, dedupe) → queue → engine:
       [write submission if confirmed] → persist → reply → release lease
 ```
 
-Conversation state lives in Firestore, keyed by apprentice. The engine holds nothing in memory between messages — continuity comes entirely from loading and saving that document around each message.
+Conversation state lives in a session store (Firestore in production, in-memory locally), keyed by apprentice. The engine holds nothing in memory between messages — continuity comes entirely from loading and saving that document around each message.
 
 Full detail, including the data model and per-component contracts, is in [`docs/tech-spec.md`](docs/tech-spec.md).
 
@@ -54,19 +73,9 @@ Full detail, including the data model and per-component contracts, is in [`docs/
 
 ## One repository, real service boundaries
 
-Every part of the system lives here — the webhook, the queue, the conversation engine, the Firestore code, and the LLM interpreter — as a single TypeScript package. One `tsconfig.json`, one `node_modules`, one test command, and jump-to-definition that works across the whole flow. You can follow a message from the webhook to the database without leaving the project.
+The whole system is a single TypeScript package. One `tsconfig.json`, one `node_modules`, one test command, and jump-to-definition that works across the whole flow — you can follow a message from arrival to the submission write without leaving the project.
 
-The service boundaries from the spec are preserved as modules, each with its own entry point:
-
-| Entry point | Deploys as | Responsibility |
-|---|---|---|
-| `src/gateway/index.ts` | Cloud Run HTTP service | Twilio webhook: verify, authenticate, dedupe, enqueue |
-| `src/engine/index.ts` | Cloud Run task handler | The per-message lifecycle |
-| `src/local/index.ts` | Nothing — local only | Runs both in one process with an in-memory queue |
-
-Locally, `src/local/` wires the two together so the entire conversation flow runs in a single process with no GCP resources — useful for demos and for driving the system from a test harness. In production the same code deploys as two Cloud Run services with Cloud Tasks between them. **Only the entry point and the queue adapter change; nothing in `domain/`, `engine/`, or `gateway/` knows the difference.**
-
-That is the point of the adapter layer: `adapters/queue/` has an in-memory implementation and a Cloud Tasks implementation behind one interface, exactly as `adapters/firestore/` and `adapters/memory/` do for storage.
+The boundaries the spec draws between services are preserved as **five interfaces** defined in `src/domain/types.ts` — `SessionStore`, `Interpreter`, `Responder`, `SubmissionsClient`, `ApprenticeRepo`. The engine is callable with nothing but those five ports. Locally they're satisfied by `adapters/memory/` plus the real LLM interpreter; in production the same engine would run on Cloud Run with Firestore, Twilio, and Cloud Tasks adapters behind the identical interfaces. **Nothing above the adapter layer knows the difference** — that is the point of the adapter layer, and it's why the deferred cloud adapters are mechanical to add rather than a rewrite.
 
 ---
 
@@ -76,18 +85,15 @@ That is the point of the adapter layer: `adapters/queue/` has an in-memory imple
 src/
   domain/       Pure logic — types, decide(), validateSlots(), applySlots().
                 No I/O, no network, no database. Fully unit-testable.
-  engine/       The per-message lifecycle that orchestrates everything.
-  gateway/      Inbound webhook: signature verification, dedupe, phone → apprentice.
-  handlers/     Handler registry. Currently just submit_ojt_hours; routing is
-                generated from this config so adding handlers doesn't touch the router.
-  adapters/     Implementations of the interfaces the engine depends on:
-    firestore/    session store (with lease), apprentice repo, submissions client
+  engine/       The per-message lifecycle, plus the menu-mode fallback interpreter.
+  handlers/     Handler registry. Currently just submit_ojt_hours; the engine's
+                routing and the LLM tool schema both derive from this registry,
+                so adding handlers doesn't touch the router.
+  adapters/     Implementations of the five interfaces the engine depends on:
     llm/          the interpreter — the only non-deterministic component
-    twilio/       outbound responder
-    queue/        Cloud Tasks + in-memory implementations of the same interface
-    memory/       in-memory fakes for local runs, demos, and tests
-  local/        Dev harness — runs gateway and engine together in one process.
-  config/       Environment and runtime configuration.
+    memory/       in-memory implementations for local runs, demos, and tests
+  local/        The interactive CLI demo — the whole flow in one process.
+  config/       Seed data for local runs: demo apprentice + competencies.
 
 test/
   domain/       Table-driven tests for the state machine and validator.
@@ -95,40 +101,40 @@ test/
   fixtures/     Golden dataset: (context, message) → expected interpretation.
 
 docs/
-  tech-spec.md        Contracts, data model, component specs, behavior rules, build order.
-  pairing-gameplan.md Session plan used to drive the initial implementation.
+  tech-spec.md  Contracts, data model, component specs, behavior rules, build order.
 ```
 
-Every adapter implements an interface defined in `domain/`, so the in-memory fakes and the real implementations are interchangeable. Nothing above the adapter layer knows which is in use.
+Deferred by design (fully specified in the tech spec, not yet built): `adapters/firestore/`, `adapters/twilio/`, `adapters/queue/`, and the `gateway/` webhook service. Each implements one of the existing five interfaces, so adding them touches nothing above the adapter layer.
 
 ## Code tour
 
-The fastest path to understanding the system, inside-out — the same order it was built:
+The fastest path to understanding the system, inside-out — the same order it's being built:
 
-1. **`src/domain/types.ts`** — the vocabulary. `Conversation` is the durable session; `Interpretation` is the contract the LLM must satisfy. Understand these two and the data flow follows.
-2. **`src/domain/decide.ts`** — the brain. A pure function `(state, interpretation, slots) → outcome` that owns every flow decision in the system. The whole behavior fits on one screen.
-3. **`src/engine/handleMessage.ts`** — the nine-step lifecycle for one message: acquire lease → load → interpret → validate → decide → write → persist → reply → release. The three middle steps show the LLM quarantined between deterministic gates.
-4. **`src/gateway/webhook.ts`** — the front door. Phone-number authentication and `MessageSid` deduplication, then hand off to the queue.
-5. **`src/adapters/firestore/sessionStore.ts`** — how conversation state persists, and the lease transaction that serializes a single apprentice's messages.
+1. **`src/domain/types.ts`** — the vocabulary. `Conversation` is the durable session; `Interpretation` is the contract the LLM must satisfy; the five port interfaces are the system's seams. Understand these and the data flow follows.
+2. **`src/domain/decide.ts`** — the brain. A pure function `(state, interpretation, slots, competencies, now) → outcome` that owns every flow decision in the system, one visibly ordered branch per behavior rule R1–R9.
+3. **`src/domain/validate.ts`** — the gate. LLM output is a proposal, never a fact: invalid slots are dropped so the machine re-asks.
+4. **`src/engine/handleMessage.ts`** — the nine-step lifecycle for one message: acquire lease → load → interpret → validate → decide → write → persist → reply → release. The middle steps show the LLM quarantined between deterministic gates.
+5. **`src/handlers/registry.ts`** — how the system stays open to new conversation types: the engine's dispatch and the LLM tool schema both derive from this one registry.
 6. **`src/adapters/llm/interpreter.ts`** — the only non-deterministic component in the system: prompt assembly, schema-enforced output, and the fallback path when the model is unavailable.
 
 ---
 
 ## Roadmap
 
-Ordered so that each step is independently runnable and testable. Steps 1–4 require no credentials or cloud access.
+**Building now** (each step independently runnable and testable, no credentials needed until the interpreter):
 
-1. **Scaffold** — `package.json`, `tsconfig.json`, test runner, lint.
-2. **Domain types** — the contracts in tech-spec §4.
-3. **State machine** — `decide()` under TDD against the R1–R9 behavior table.
-4. **Engine loop** — `handleMessage` wired to in-memory adapters; a test that runs a full multi-turn conversation end to end.
-5. **Gateway and local harness** — webhook with signature verification and dedupe, the in-memory queue, and `src/local/` running both services in one process. At this point the whole system is demonstrable end to end with no cloud resources.
-6. **Real adapters** — Firestore session store with the lease transaction, LLM interpreter with a tool schema, Twilio responder, Cloud Tasks queue.
+1. **Scaffold** — `package.json`, `tsconfig.json`, vitest.
+2. **Domain core** — the tech-spec §4 contracts, then `decide()` and `validateSlots()` under TDD against the R1–R9 behavior table.
+3. **In-memory adapters** — session store with real lease semantics, idempotent submissions client, seeded apprentice repo.
+4. **Engine loop** — `handleMessage` wired to the in-memory adapters; a test runs a full multi-turn conversation end to end.
+5. **LLM interpreter** — the Anthropic tool-schema interpreter with menu-mode fallback.
+6. **Local CLI demo** — drive the whole flow interactively from a terminal.
+
+**Deferred by design** (specified in [tech-spec §5.1, §3, §6](docs/tech-spec.md); each slots behind an existing interface): Firestore session store with the lease transaction, Twilio gateway + responder, Cloud Tasks queue, and the v2 list in tech-spec §11.
 
 ---
 
 ## Docs
 
 - [`docs/tech-spec.md`](docs/tech-spec.md) — the implementation spec: data model, contracts, component responsibilities, concurrency and idempotency guarantees, error handling, testing strategy.
-- [`docs/pairing-gameplan.md`](docs/pairing-gameplan.md) — the build plan for the first implementation session.
-- [`AGENTS.md`](AGENTS.md) — conventions and invariants for AI coding agents working in this repo.
+- [`AGENTS.md`](AGENTS.md) — what this repo optimizes for, plus conventions and invariants for AI coding agents working in it.
