@@ -111,7 +111,7 @@ Deferred by design (fully specified in the tech spec, not yet built): `adapters/
 The fastest path to understanding the system, inside-out — the same order it's being built:
 
 1. **`src/domain/types.ts`** — the vocabulary. `Conversation` is the durable session; `Interpretation` is the contract the LLM must satisfy; the five port interfaces are the system's seams. Understand these and the data flow follows.
-2. **`src/domain/decide.ts`** — the brain. A pure function `(state, interpretation, slots, competencies, now) → outcome` that owns every flow decision in the system, one visibly ordered branch per behavior rule R1–R9.
+2. **`src/domain/decide.ts`** — the brain. A pure function `(state, interpretation, slots, competencies, now) → outcome` that owns every flow decision in the system, one visibly ordered branch per behavior rule R1–R10.
 3. **`src/domain/validate.ts`** — the gate. LLM output is a proposal, never a fact: invalid slots are dropped so the machine re-asks.
 4. **`src/engine/handleMessage.ts`** — the nine-step lifecycle for one message: acquire lease → load → interpret → validate → decide → write → persist → reply → release. The middle steps show the LLM quarantined between deterministic gates.
 5. **`src/handlers/registry.ts`** — how the system stays open to new conversation types: the engine's dispatch and the LLM tool schema both derive from this one registry.
@@ -124,7 +124,7 @@ The fastest path to understanding the system, inside-out — the same order it's
 **Building now** (each step independently runnable and testable, no credentials needed until the interpreter):
 
 1. **Scaffold** — `package.json`, `tsconfig.json`, vitest.
-2. **Domain core** — the tech-spec §4 contracts, then `decide()` and `validateSlots()` under TDD against the R1–R9 behavior table.
+2. **Domain core** — the tech-spec §4 contracts, then `decide()` and `validateSlots()` under TDD against the R1–R10 behavior table.
 3. **In-memory adapters** — session store with real lease semantics, idempotent submissions client, seeded apprentice repo.
 4. **Engine loop** — `handleMessage` wired to the in-memory adapters; a test runs a full multi-turn conversation end to end.
 5. **LLM interpreter** — the Anthropic tool-schema interpreter with menu-mode fallback.

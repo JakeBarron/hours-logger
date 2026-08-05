@@ -52,7 +52,7 @@ These are load-bearing. Violating one is a design regression, not a style issue 
 - **Write the test before the implementation** for domain logic.
 - **Domain tests need no mocks or fakes.** If a test for `decide()` or `validateSlots()` requires either, the purity invariant has been broken.
 - **Engine tests use `src/adapters/memory/`,** not hand-written mocks. Keep the in-memory adapters faithful to the real ones' contracts — an unfaithful fake invalidates every test built on it.
-- **Prefer table-driven tests** for the state machine — behavior is specified as rules R1–R9 in tech-spec §5.3, and each row maps to a case.
+- **Prefer table-driven tests** for the state machine — behavior is specified as rules R1–R10 in tech-spec §5.3, and each row maps to a case.
 - When the Firestore adapter lands (M5): do not mock transactions — a mocked `runTransaction` lets concurrent callers both succeed and proves nothing about the lease. Test against the emulator.
 
 ## Conventions
