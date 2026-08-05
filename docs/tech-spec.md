@@ -255,7 +255,7 @@ Priority of missing slots: incomplete line item hours → competency (no line it
 | R3 | `gathering`, slots missing | `provide_info` | merge slots; ask next missing slot |
 | R4 | `gathering`, all slots filled | `provide_info` | → `confirming`; render full confirmation |
 | R5 | `confirming` | `confirm` | → `submitted`; sideEffect `submit`; success reply |
-| R6 | `confirming` | `correct_info` | merge slots; `draftRevision++`; re-render confirmation |
+| R6 | `confirming` | `correct_info` | merge slots; `draftRevision++`; re-render confirmation (a correction that leaves a slot missing returns to `gathering` and asks) |
 | R7 | `confirming` | anything else | re-prompt: "Reply YES to submit, or tell me what to change" |
 | R8 | `submitted` | any new message | fresh conversation; "already submitted ✓" acknowledgment |
 | R9 | expired (`expiresAt` past) | any | treated as fresh before decide() runs (step 2) |
