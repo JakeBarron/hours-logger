@@ -91,7 +91,7 @@ src/
   adapters/     Implementations of the five interfaces the engine depends on:
     llm/          the interpreter — the only non-deterministic component
     memory/       in-memory implementations for local runs, demos, tests
-  local/        The interactive CLI demo — the whole flow in one process.    (empty)
+  local/        The interactive CLI demo — the whole flow in one process.
   config/       Seed data for local runs: demo apprentice + competencies.
 
 test/
@@ -125,14 +125,14 @@ The fastest path to understanding the system, inside-out — the same order it's
 
 ## Roadmap
 
-Each step is independently runnable and testable; no credentials are needed until the interpreter.
+Every step is merged. Each was independently runnable and testable; no credentials were needed until the interpreter.
 
-1. ~~**Scaffold** — `package.json`, `tsconfig.json`, vitest.~~ ✅ merged
-2. ~~**Domain core** — the tech-spec §4 contracts, then `decide()` and `validateSlots()` under TDD against the R1–R10 behavior table.~~ ✅ merged, 77 tests
-3. **In-memory adapters** — session store with real lease semantics, idempotent submissions client, seeded apprentice repo. ← **next**
-4. **Engine loop** — `handleMessage` wired to the in-memory adapters; a test runs a full multi-turn conversation end to end.
-5. **LLM interpreter** — the OpenRouter tool-schema interpreter with menu-mode fallback.
-6. **Local CLI demo** — drive the whole flow interactively from a terminal.
+1. ~~**Scaffold** — `package.json`, `tsconfig.json`, vitest.~~ ✅
+2. ~~**Domain core** — the tech-spec §4 contracts, then `decide()` and `validateSlots()` under TDD against the R1–R10 behavior table.~~ ✅
+3. ~~**In-memory adapters** — session store with real lease semantics, idempotent submissions client, seeded apprentice repo.~~ ✅
+4. ~~**Engine loop** — `handleMessage` wired to the in-memory adapters; a test runs a full multi-turn conversation end to end.~~ ✅
+5. ~~**LLM interpreter** — the OpenRouter tool-schema interpreter with menu-mode fallback.~~ ✅
+6. ~~**Local CLI demo** — drive the whole flow interactively from a terminal.~~ ✅
 
 **Deferred by design** (specified in [tech-spec §5.1, §3, §6](docs/tech-spec.md); each slots behind an existing interface): Firestore session store with the lease transaction, Twilio gateway + responder, Cloud Tasks queue, and the v2 list in tech-spec §11.
 
@@ -142,11 +142,46 @@ Each step is independently runnable and testable; no credentials are needed unti
 
 ```bash
 npm install
-npm test          # 77 tests, no credentials or network needed
+npm test          # 199 tests, no credentials or network needed
 npm run typecheck # tsc --noEmit, strict
+npm run dev       # the interactive demo
 ```
 
-`npm run dev` boots the interactive CLI demo once step 6 above lands.
+### Without an API key
+
+The interpreter is unavailable, so the system degrades to **menu mode** — the fallback path doing its job, not a reduced demo:
+
+```
+you> I need to log my hours
+bot> Hi Marcus — you're enrolled in Electrical Level 2.
+     Which competency? 1) Conduit bending 2) Panel wiring 3) Lockout/tagout
+
+you> 2
+bot> Panel wiring — how many hours?
+
+you> 8
+bot> What date is this for?
+
+you> 2026-07-26
+bot> Confirm: 8 hours, Panel wiring, Sunday, July 26. Reply YES to submit.
+
+you> YES
+bot> ✓ Submitted for approval. Your supervisor will be notified.
+```
+
+### With an API key
+
+Copy `.env.example` to `.env` (git-ignored) and add an [OpenRouter](https://openrouter.ai/keys) key. Free text now works — `"log 8 hrs panel wiring yesterday"` fills every slot in one message and goes straight to the confirmation, with no special case in the state machine.
+
+Three meta-commands make the internals visible while you drive it:
+
+| Command | Shows |
+|---|---|
+| `/state` | the conversation the engine is working from |
+| `/submissions` | what has actually been written — empty until you reply YES |
+| `/help` | the list |
+
+Worth trying: reply `YES` twice (the second is acknowledged, not double-submitted), or `"4 on conduit and 4 on panel wiring"` then `"actually make it 6"` — the system asks which one you meant rather than guessing.
 
 ---
 

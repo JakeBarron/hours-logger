@@ -53,12 +53,14 @@ export async function handleMessage(deps: EngineDeps, task: InboundTask): Promis
     const convo = touch(freshIfExpired(held, now), now);
     const apprentice = await deps.apprentices.byId(task.apprenticeId);
     const competencies = await deps.apprentices.competencies(apprentice.programId);
-    // A conversation stamped with this turn's clock was created or reset just
-    // now — that, and only that, is what earns the greeting in step 8.
-    const isFirstTurn = convo.conversationEpoch === now;
-
     // 3 interpret — ONE model call; an outage degrades to menu mode, never dies
     const turns = await deps.session.recentMessages(task.apprenticeId, RECENT_TURNS);
+    // The greeting belongs to a conversation nothing has been said in yet.
+    // Comparing conversationEpoch to `now` looks equivalent and isn't: two
+    // messages arriving in the same millisecond both match, and then the demo
+    // greets you three times. Asking whether anything was recorded since the
+    // conversation began is the question we actually meant.
+    const isFirstTurn = !turns.some((turn) => turn.receivedAt >= convo.conversationEpoch);
     let interpretation: Interpretation;
     let source: "llm" | "menu";
     try {
