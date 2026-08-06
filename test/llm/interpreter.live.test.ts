@@ -12,7 +12,11 @@ import { OpenRouterInterpreter } from "../../src/adapters/llm/interpreter.js";
 import { ELECTRICAL_L2, MARCUS } from "../../src/config/demo.js";
 import type { Conversation, InterpretContext } from "../../src/domain/types.js";
 import { freshConversation } from "../../src/domain/types.js";
+import { loadEnvFiles } from "../../src/config/env.js";
 import { validateSlots } from "../../src/domain/validate.js";
+
+// Before the skipIf below reads it: a key in .env / local.env counts.
+loadEnvFiles();
 
 const NOW = Date.UTC(2026, 6, 27, 15, 0, 0); // Monday; "yesterday" = 2026-07-26
 const gathering = () => freshConversation("marcus", NOW);

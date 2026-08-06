@@ -143,6 +143,7 @@ Every step is merged. Each was independently runnable and testable; no credentia
 ```bash
 npm install
 npm test          # 199 tests, no credentials or network needed
+                  # (with a key present, 6 live evals run too)
 npm run typecheck # tsc --noEmit, strict
 npm run dev       # the interactive demo
 ```
@@ -171,15 +172,25 @@ bot> ✓ Submitted for approval. Your supervisor will be notified.
 
 ### With an API key
 
-Copy `.env.example` to `.env` (git-ignored) and add an [OpenRouter](https://openrouter.ai/keys) key. Free text now works — `"log 8 hrs panel wiring yesterday"` fills every slot in one message and goes straight to the confirmation, with no special case in the state machine.
+Copy `.env.example` to `.env` (or `.env.local` — both git-ignored, both loaded) and add an [OpenRouter](https://openrouter.ai/keys) key. Free text now works — `"log 8 hrs panel wiring yesterday"` fills every slot in one message and goes straight to the confirmation, with no special case in the state machine.
 
 Three meta-commands make the internals visible while you drive it:
 
 | Command | Shows |
 |---|---|
-| `/state` | the conversation the engine is working from |
+| `/state` | the conversation doc the engine is working from |
+| `/log` | every message stored, with the interpretation it produced |
 | `/submissions` | what has actually been written — empty until you reply YES |
 | `/help` | the list |
+| `/quit` | exit, writing a full trace of the run to `logs/` |
+
+Those three are the three things the session store holds, and the three collections Firestore would hold in production (tech-spec §3): the conversation, its message log, and the submissions write path. `/log` is the interesting one — each inbound row carries the `Interpretation` the model returned, which is both the compliance audit trail and the source of the golden eval dataset (§9).
+
+State lives in memory for the life of the process: quitting clears it, which is the point of the in-memory adapter. The Firestore store that would persist it is specified in §3 and deliberately unbuilt.
+
+### Seeing the whole path
+
+`/quit` writes a timestamped trace to `logs/` (git-ignored). Each turn records seven sections end to end: what was typed, **the entire prompt exactly as the model saw it**, the raw response before any narrowing, the reply sent, and all three things the store now holds. It is the fastest way to answer "why did it do that" — and, because the response includes OpenRouter's usage block, what the turn cost.
 
 Worth trying: reply `YES` twice (the second is acknowledged, not double-submitted), or `"4 on conduit and 4 on panel wiring"` then `"actually make it 6"` — the system asks which one you meant rather than guessing.
 

@@ -31,11 +31,21 @@ const _everyIntentIsListed: (typeof INTENTS)[number] extends Intent
   : never = true;
 void _everyIntentIsListed;
 
+// State the default first, then the exception. An earlier version led with the
+// confirming-state rule and emphasised it hard; the model then reached for
+// correct_info on any message carrying data, including the very first one.
 const INTENT_DESCRIPTION =
-  "What the apprentice is doing. Use correct_info — not provide_info — " +
-  "whenever the message carries data and the conversation status is confirming, " +
-  "including when they also say yes. Use confirm only for a bare affirmative. " +
-  "Use unknown if the message doesn't fit the others.";
+  "What the apprentice is doing, given the conversation status you were given:\n" +
+  "- provide_info: supplying hours, a competency or a date while the status is " +
+  "gathering. This is the usual case, including a first message that happens to " +
+  "carry everything at once.\n" +
+  "- correct_info: amending the entry. Use this for any message carrying data " +
+  "while the status is confirming — even if they also say yes — because that is " +
+  "a change to something already shown back to them.\n" +
+  "- confirm: a bare affirmative with no new data.\n" +
+  "- cancel / restart: they want to stop, or start the entry over.\n" +
+  "- help: they are asking what to do.\n" +
+  "- unknown: none of the above fits.";
 
 const COMPETENCY_ID_DESCRIPTION =
   "An id from the competency list you were given — never a name, and never an " +

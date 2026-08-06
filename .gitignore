@@ -18,6 +18,9 @@ build/
 *-service-account.json
 gcp-credentials.json
 
+# Demo traces (conversation contents + full prompts)
+logs/
+
 # Test & coverage
 coverage/
 .nyc_output/
