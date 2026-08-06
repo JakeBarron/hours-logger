@@ -10,7 +10,7 @@ import { CapturingResponder } from "../adapters/memory/responder.js";
 import { InMemorySessionStore } from "../adapters/memory/sessionStore.js";
 import { InMemorySubmissions } from "../adapters/memory/submissions.js";
 import { ELECTRICAL_L2, MARCUS } from "../config/demo.js";
-import type { Interpreter } from "../domain/types.js";
+import type { Interpreter, MessageRecord } from "../domain/types.js";
 import { handleMessage, type EngineDeps } from "../engine/handleMessage.js";
 
 // A bounced message is re-enqueued by the caller; here the caller is a person
@@ -91,6 +91,12 @@ export function createDemo({ interpreter, clock = Date.now, wait = sleep }: Demo
         const written = submissions.all();
         return lines(written.length === 0 ? "(none yet)" : JSON.stringify(written, null, 2));
       }
+      case "/log": {
+        const records = session.log(MARCUS.id);
+        return records.length === 0
+          ? lines("(nothing logged yet)")
+          : { lines: records.map(auditLine), quit: false };
+      }
       case "/quit":
         return { lines: ["Bye."], quit: true };
       case "/help":
@@ -103,9 +109,21 @@ export function createDemo({ interpreter, clock = Date.now, wait = sleep }: Demo
   return { handle, session, submissions };
 }
 
+// One line per stored MessageRecord. Inbound rows carry the interpretation
+// that drove them — that pairing is the compliance trail and the golden-eval
+// dataset (invariant 10), so it is the row worth showing, not the reply.
+function auditLine(record: MessageRecord): string {
+  const arrow = record.direction === "inbound" ? "in " : "out";
+  const head = `${arrow} ${JSON.stringify(record.body)}`;
+  if (record.interpretation === undefined) return head;
+  const { intent, slots } = record.interpretation;
+  return `${head}\n     [${record.source}] ${intent} ${JSON.stringify(slots)}`;
+}
+
 const HELP = [
   "Commands:",
   "  /state        the conversation the engine is working from",
+  "  /log          every message stored, with the interpretation it produced",
   "  /submissions  what has actually been written",
   "  /help         this list",
   "  /quit         exit",
