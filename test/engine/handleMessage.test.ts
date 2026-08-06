@@ -90,8 +90,8 @@ describe("step 3 — interpretation and the menu-mode fallback", () => {
 
     // §5.5: the interpreter does no reads of its own — the engine hands it the
     // short-term memory. First turn has none; the second sees the first pair.
-    expect(interpreter.calls.map((c) => c.turns.length)).toEqual([0, 2]);
-    expect(interpreter.calls[1].turns.map((t) => t.body)).toEqual([
+    expect(interpreter.calls.map((c) => c.context.turns.length)).toEqual([0, 2]);
+    expect(interpreter.calls[1].context.turns.map((t) => t.body)).toEqual([
       "I need to log my hours",
       expect.stringContaining("Which competency?"),
     ]);

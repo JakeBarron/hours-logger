@@ -239,9 +239,17 @@ interface SessionStore {
   // them to the interpreter (§5.5) — the interpreter does no reads of its own.
   recentMessages(apprenticeId: string, limit: number): Promise<MessageRecord[]>;
 }
+// Assembled by the engine and handed over whole: the interpreter does no reads
+// of its own and reads no clock of its own (§5.5), so one `now` feeds both the
+// model's date resolution and the validator that checks its answer.
+interface InterpretContext {
+  state: Conversation; apprentice: Apprentice;
+  competencies: Competency[];          // the closed set the model may name
+  turns: MessageRecord[];              // last few records, oldest first
+  now: number;                         // epoch ms; the engine's clock
+}
 interface Interpreter {
-  // turns = the last few MessageRecords, oldest first — the model's short-term memory
-  interpret(body: string, state: Conversation, appr: Apprentice, turns: MessageRecord[]): Promise<Interpretation>;
+  interpret(body: string, context: InterpretContext): Promise<Interpretation>;
   // throws InterpreterUnavailable on timeout/outage → caller falls back to menu mode
 }
 interface Responder { send(phoneE164: string, body: string): Promise<void>; }
@@ -320,7 +328,8 @@ Rows overlap (R1/R2 say "any"; R10 is intent-independent), so **the table is eva
 - An untargeted proposal that the second pass would skip is R10's trigger. `untargetedIsAmbiguous(draft, slots)` is what `decide()` consults, and it is the exact inverse of the second pass's own guard — they are two expressions of one rule, so a change to either must change both or corrections start vanishing unquestioned.
 
 ### 5.5 Interpreter — the LLM call
-- Model: small/fast tier (Haiku-class), `temperature: 0`, `max_tokens: 400`, forced tool choice on an `interpret` tool whose schema = `Interpretation`.
+- Provider: **OpenRouter** (`https://openrouter.ai/api/v1`), which speaks the OpenAI chat-completions API — reached with the OpenAI SDK pointed at that base URL. Model: small/fast tier, `openai/gpt-4o-mini`; `temperature: 0`, `max_tokens: 400`, forced tool choice on an `interpret` tool whose parameter schema = `Interpretation`.
+- The provider lives entirely behind the `Interpreter` port: swapping it changes `src/adapters/llm/` and nothing else. Tool arguments arrive as a JSON **string** the model wrote, so a malformed one is a real failure mode — it narrows to `intent: "unknown"` like any other unusable output.
 - Prompt context (assembled fresh per message): apprentice name + program; competency list as closed `{id, name, aliases}` set; `today` + timezone; `conversationState`; current `draft`; last ~6 message turns (passed in by the engine — the interpreter does no reads of its own).
 - **Classification requirement:** a data-bearing message while `status: "confirming"` must be classified `correct_info`, not `provide_info` — R7 drops `provide_info` data in that state by design. The prompt's `conversationState` + `draft` context exists to make this reliable, and the golden fixtures must cover it.
 - Timeout 2.5s; 1 retry; then throw `InterpreterUnavailable` → engine synthesizes a menu-mode interpretation (bare numeric parsing: digits map to menu positions / hours, "YES"/"NO" keywords). A digit answering R10's "which competency?" question resolves through the same main-menu numbering, becoming a targeted correction.
@@ -384,7 +393,7 @@ Each milestone compiles, runs, and is demonstrable on its own. No credentials or
 - **M2 — State machine TDD:** `decide()`, driven by the R-table. Happy path R3→R4→R5 first, then the one-shot and double-YES tests. (The merge helpers it calls — `applySlots`/`missingSlots` — ship with M3 and may land first.) *This is the highest-value milestone — it proves the control-flow thesis in runnable code.*
 - **M3 — Validator:** `validateSlots` + tests for bounds and drop-don't-error semantics.
 - **M4 — Engine loop with fakes:** `handleMessage` against `InMemorySessionStore`, `FakeInterpreter` (canned Interpretations keyed by input text), `CapturingResponder`. The 5-turn Marcus conversation runs through it in a test asserting the replies.
-- **M5 — Real adapters:** the LLM interpreter (Anthropic SDK with tool schema) is **pulled forward and built** — it is the demo. Deliberately deferred: Firestore session store w/ lease txn, Twilio responder, gateway with signature verify, Cloud Tasks queue. Their behavior is fully specified in §5.1, §3, and §6; every one implements an existing §4 port, so adding them touches no code above the adapter layer.
+- **M5 — Real adapters:** the LLM interpreter (OpenRouter, via the OpenAI SDK, with a forced tool schema) is **pulled forward and built** — it is the demo. Deliberately deferred: Firestore session store w/ lease txn, Twilio responder, gateway with signature verify, Cloud Tasks queue. Their behavior is fully specified in §5.1, §3, and §6; every one implements an existing §4 port, so adding them touches no code above the adapter layer.
 - **M6 — Local CLI demo:** `src/local/index.ts` (`npm run dev`) drives the whole flow interactively over the in-memory adapters and the real interpreter. This is the demo artifact; nothing above the adapter layer changes to get here.
 
 Stub-first rule: every adapter implements a §4 interface, so fakes and real implementations are interchangeable — the session never blocks on infrastructure.

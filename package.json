@@ -19,5 +19,8 @@
     "tsx": "^4.23.5",
     "typescript": "^7.0.2",
     "vitest": "^4.1.10"
+  },
+  "dependencies": {
+    "openai": "^7.4.0"
   }
 }

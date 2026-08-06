@@ -25,7 +25,7 @@ Context assembled fresh per message: apprentice name + program, the closed compe
 ## Testing
 
 - Unit tests use `FakeInterpreter` — never the network.
-- `test/llm/interpreter.live.test.ts` runs golden fixtures against the real model only when `ANTHROPIC_API_KEY` is present; assert intent and slot shape, not exact string equality.
+- `test/llm/interpreter.live.test.ts` runs golden fixtures against the real model only when `OPENROUTER_API_KEY` is present; assert intent and slot shape, not exact string equality.
 
 ## Style
 
