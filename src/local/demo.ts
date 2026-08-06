@@ -1,0 +1,117 @@
+// The demo, minus the terminal. Everything that decides what appears on screen
+// is here so it can be tested; index.ts is readline and nothing else.
+//
+// This is also the whole composition root: the five in-memory adapters wired to
+// the same handleMessage a Cloud Run handler would call. Nothing below this
+// file knows it is being driven by a keyboard instead of by SMS.
+
+import { InMemoryApprenticeRepo } from "../adapters/memory/apprenticeRepo.js";
+import { CapturingResponder } from "../adapters/memory/responder.js";
+import { InMemorySessionStore } from "../adapters/memory/sessionStore.js";
+import { InMemorySubmissions } from "../adapters/memory/submissions.js";
+import { ELECTRICAL_L2, MARCUS } from "../config/demo.js";
+import type { Interpreter } from "../domain/types.js";
+import { handleMessage, type EngineDeps } from "../engine/handleMessage.js";
+
+// A bounced message is re-enqueued by the caller; here the caller is a person
+// waiting at a prompt, so we retry a couple of times and then say so.
+const RETRY_WAIT_MS = 750;
+const MAX_ATTEMPTS = 3;
+
+export interface DemoOptions {
+  interpreter: Interpreter;
+  clock?: () => number;
+  wait?: (ms: number) => Promise<void>;
+}
+
+export interface DemoTurn {
+  lines: string[];
+  quit: boolean;
+}
+
+export function createDemo({ interpreter, clock = Date.now, wait = sleep }: DemoOptions) {
+  const session = new InMemorySessionStore();
+  const submissions = new InMemorySubmissions();
+  const responder = new CapturingResponder();
+  const deps: EngineDeps = {
+    session,
+    interpreter,
+    responder,
+    submissions,
+    apprentices: new InMemoryApprenticeRepo([MARCUS], { [MARCUS.programId]: ELECTRICAL_L2 }),
+  };
+
+  let messageCount = 0;
+  let repliesRead = 0;
+
+  /** Whatever the responder sent during the turn just processed. */
+  const newReplies = (): string[] => {
+    const fresh = responder.sent.slice(repliesRead).map((m) => m.body);
+    repliesRead = responder.sent.length;
+    return fresh;
+  };
+
+  async function send(body: string): Promise<DemoTurn> {
+    // One sid per turn: reusing one would make this message indistinguishable
+    // from a provider retry of the previous one.
+    const task = {
+      apprenticeId: MARCUS.id,
+      messageSid: `SM-local-${++messageCount}`,
+      body,
+      receivedAt: clock(),
+    };
+
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      const result = await handleMessage(deps, task);
+      if (result.kind === "handled") return { lines: newReplies(), quit: false };
+      await wait(RETRY_WAIT_MS);
+    }
+    return {
+      lines: ["(that conversation is busy — try again in a moment)"],
+      quit: false,
+    };
+  }
+
+  async function handle(input: string): Promise<DemoTurn> {
+    const trimmed = input.trim();
+    if (trimmed === "") return { lines: [], quit: false };
+    // Meta commands never reach the engine — typing "/state" is a question
+    // about the demo, not a message from the apprentice.
+    if (trimmed.startsWith("/")) return meta(trimmed);
+    return send(trimmed);
+  }
+
+  function meta(command: string): DemoTurn {
+    switch (command) {
+      case "/state": {
+        const convo = session.peek(MARCUS.id);
+        return lines(convo ? JSON.stringify(convo, null, 2) : "(no conversation yet)");
+      }
+      case "/submissions": {
+        const written = submissions.all();
+        return lines(written.length === 0 ? "(none yet)" : JSON.stringify(written, null, 2));
+      }
+      case "/quit":
+        return { lines: ["Bye."], quit: true };
+      case "/help":
+        return { lines: HELP, quit: false };
+      default:
+        return { lines: [`Unknown command: ${command}`, ...HELP], quit: false };
+    }
+  }
+
+  return { handle, session, submissions };
+}
+
+const HELP = [
+  "Commands:",
+  "  /state        the conversation the engine is working from",
+  "  /submissions  what has actually been written",
+  "  /help         this list",
+  "  /quit         exit",
+  "Anything else is sent as if it were an SMS from Marcus.",
+];
+
+const lines = (text: string): DemoTurn => ({ lines: [text], quit: false });
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));

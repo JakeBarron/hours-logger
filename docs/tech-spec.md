@@ -1,6 +1,6 @@
 # Tech Spec: Conversational SMS Assistant for OJT Hours
 
-**Status:** v1.1 · **Scope:** Submit OJT Hours handler only · **Build:** local-first — the pure core, engine, LLM interpreter, and CLI demo (§10 M0–M4 and M6, plus the interpreter pulled forward from M5); cloud transport (gateway, Cloud Tasks, Firestore, Twilio) is specified here but deliberately deferred. **Built today: M0–M3 (the pure domain core).** · **Stack:** Node.js + TypeScript, GCP (Cloud Run, Cloud Tasks, Firestore), Twilio, hosted LLM API
+**Status:** v1.1 · **Scope:** Submit OJT Hours handler only · **Build:** local-first — the pure core, engine, LLM interpreter, and CLI demo (§10 M0–M4 and M6, plus the interpreter pulled forward from M5); cloud transport (gateway, Cloud Tasks, Firestore, Twilio) is specified here but deliberately deferred. **Built today: M0–M4 and M6, plus the interpreter pulled forward from M5 — the local build is complete.** · **Stack:** Node.js + TypeScript, GCP (Cloud Run, Cloud Tasks, Firestore), Twilio, hosted LLM API
 
 This spec is written to be implementable incrementally. Components are ordered so the pure core (types → state machine → validator) can be built and tested with zero infrastructure, then wrapped outward with the interpreter, session store, and transport. See §10 for the recommended build order.
 

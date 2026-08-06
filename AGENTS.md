@@ -19,7 +19,7 @@ That changes how you write code here:
 npm test              # full suite; the live interpreter tests skip without a key
 npm test -- --watch   # watch mode (use this while developing)
 npm run typecheck     # tsc --noEmit, strict
-npm run dev           # the interactive CLI demo — NOT YET BUILT (src/local is empty)
+npm run dev           # the interactive CLI demo (menu mode without a key)
 
 OPENROUTER_API_KEY=... npm test   # adds the golden evals against the real model
 ```
@@ -41,8 +41,8 @@ Read this first — it is the only place that says what actually exists.
 | `src/engine/menuMode.ts` | **Built.** The keyword/numeric fallback used when the interpreter is down. |
 | `src/engine/handleMessage.ts` | **Built.** The nine-step lifecycle, against the five ports and nothing else. |
 | `src/adapters/llm/` | **Built.** `buildInterpretTool()` and `OpenRouterInterpreter` (`openai/gpt-4o-mini` via OpenRouter, forced tool choice). The live path is unverified — no one has run it against the real API yet. |
-| `test/` | **Built.** 187 tests, plus 6 live golden-eval tests that run only with `OPENROUTER_API_KEY`. |
-| `src/local/` | Empty. The interactive REPL — the end-state demo. |
+| `src/local/` | **Built.** `demo.ts` holds everything that decides output (and is tested); `index.ts` is readline only. |
+| `test/` | **Built.** 199 tests, plus 6 live golden-eval tests that run only with `OPENROUTER_API_KEY`. |
 
 Cloud transport (Firestore, Twilio, gateway, Cloud Tasks) is specified but deliberately never built — see **Deferred by design** below.
 
