@@ -43,7 +43,7 @@ Read this first — it is the only place that says what actually exists.
 | `src/engine/menuMode.ts` | **Built.** The keyword/numeric fallback used when the interpreter is down. |
 | `src/engine/handleMessage.ts` | **Built.** The nine-step lifecycle, against the five ports and nothing else. |
 | `src/adapters/llm/` | **Built and verified live.** `buildInterpretTool()` and `OpenRouterInterpreter` (`openai/gpt-4o-mini` via OpenRouter, forced tool choice). All six golden evals pass against the real model. |
-| `src/local/` | **Built.** `demo.ts` holds everything that decides output (and is tested); `index.ts` is readline only. `/state`, `/log`, `/submissions` expose the three things the store holds. |
+| `src/local/` | **Built.** `demo.ts` holds everything that decides output (and is tested); `index.ts` is readline only; `trace.ts` records each turn end to end and writes it to `logs/` on exit. `/state`, `/log`, `/submissions` expose the three things the store holds. |
 | `src/config/env.ts` | **Built.** Loads `.env` / `.env.local` / `local.env` — Node does not do this on its own. |
 | `test/` | **Built.** 199 offline tests, plus 6 live golden evals that run when a key is present. |
 

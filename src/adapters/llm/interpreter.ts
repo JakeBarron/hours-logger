@@ -43,18 +43,21 @@ export interface ChatClient {
   };
 }
 
+/** The real client, exported so callers can decorate it (see src/local/trace.ts). */
+export function createOpenRouterClient(): ChatClient {
+  return new OpenAI({
+    baseURL: BASE_URL,
+    apiKey: process.env.OPENROUTER_API_KEY,
+    timeout: TIMEOUT_MS,
+    maxRetries: MAX_RETRIES,
+  });
+}
+
 export class OpenRouterInterpreter implements Interpreter {
   private readonly client: ChatClient;
 
   constructor(client?: ChatClient) {
-    this.client =
-      client ??
-      new OpenAI({
-        baseURL: BASE_URL,
-        apiKey: process.env.OPENROUTER_API_KEY,
-        timeout: TIMEOUT_MS,
-        maxRetries: MAX_RETRIES,
-      });
+    this.client = client ?? createOpenRouterClient();
   }
 
   async interpret(body: string, context: InterpretContext): Promise<Interpretation> {

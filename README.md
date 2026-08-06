@@ -182,10 +182,15 @@ Three meta-commands make the internals visible while you drive it:
 | `/log` | every message stored, with the interpretation it produced |
 | `/submissions` | what has actually been written — empty until you reply YES |
 | `/help` | the list |
+| `/quit` | exit, writing a full trace of the run to `logs/` |
 
 Those three are the three things the session store holds, and the three collections Firestore would hold in production (tech-spec §3): the conversation, its message log, and the submissions write path. `/log` is the interesting one — each inbound row carries the `Interpretation` the model returned, which is both the compliance audit trail and the source of the golden eval dataset (§9).
 
 State lives in memory for the life of the process: quitting clears it, which is the point of the in-memory adapter. The Firestore store that would persist it is specified in §3 and deliberately unbuilt.
+
+### Seeing the whole path
+
+`/quit` writes a timestamped trace to `logs/` (git-ignored). Each turn records seven sections end to end: what was typed, **the entire prompt exactly as the model saw it**, the raw response before any narrowing, the reply sent, and all three things the store now holds. It is the fastest way to answer "why did it do that" — and, because the response includes OpenRouter's usage block, what the turn cost.
 
 Worth trying: reply `YES` twice (the second is acknowledged, not double-submitted), or `"4 on conduit and 4 on panel wiring"` then `"actually make it 6"` — the system asks which one you meant rather than guessing.
 

@@ -9,15 +9,22 @@
 import process from "node:process";
 import * as readline from "node:readline/promises";
 import { UnavailableInterpreter } from "../adapters/memory/fakeInterpreter.js";
-import { OpenRouterInterpreter } from "../adapters/llm/interpreter.js";
+import { OpenRouterInterpreter, createOpenRouterClient } from "../adapters/llm/interpreter.js";
 import { MARCUS } from "../config/demo.js";
 import { loadEnvFiles } from "../config/env.js";
 import type { Interpreter } from "../domain/types.js";
 import { createDemo } from "./demo.js";
+import { createTracer, writeTrace } from "./trace.js";
 
 loadEnvFiles();
 const key = process.env.OPENROUTER_API_KEY;
-const interpreter: Interpreter = key ? new OpenRouterInterpreter() : new UnavailableInterpreter();
+const TRACE_DIR = "logs";
+const tracer = createTracer();
+// Wrapping the client is how the model request and response get captured
+// without the interpreter knowing anything about tracing.
+const interpreter: Interpreter = key
+  ? new OpenRouterInterpreter(tracer.wrap(createOpenRouterClient()))
+  : new UnavailableInterpreter();
 
 const banner = key
   ? `Texting as ${MARCUS.name} (${MARCUS.phoneE164}). Type anything — e.g. "log 8 hrs panel wiring yesterday".`
@@ -29,7 +36,7 @@ const banner = key
     ].join("\n");
 
 async function main(): Promise<void> {
-  const { handle } = createDemo({ interpreter });
+  const { handle } = createDemo({ interpreter, tracer });
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 
   console.log(banner);
@@ -62,6 +69,9 @@ async function main(): Promise<void> {
     }
   } finally {
     rl.close();
+    // In `finally` so a Ctrl-D or a crash still leaves the trace behind —
+    // the run you most want to read is usually the one that went wrong.
+    console.log(`Trace written to ${await writeTrace(tracer, TRACE_DIR)}`);
   }
 }
 
