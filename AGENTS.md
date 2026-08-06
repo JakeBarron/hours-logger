@@ -16,12 +16,14 @@ That changes how you write code here:
 ## Commands
 
 ```
-npm test              # full suite; the live interpreter tests skip without a key
+npm test              # full suite. Reads .env / .env.local / local.env: with a
+                      # key present the live interpreter evals run too (real
+                      # calls, a few seconds); without one they skip.
 npm test -- --watch   # watch mode (use this while developing)
 npm run typecheck     # tsc --noEmit, strict
 npm run dev           # the interactive CLI demo (menu mode without a key)
 
-OPENROUTER_API_KEY=... npm test   # adds the golden evals against the real model
+OPENROUTER_API_KEY=... npm test   # same, without a key file
 ```
 
 There is deliberately **no linter**: strict TypeScript plus a small, read-everything codebase covers it, and a lint config is one more file that teaches nothing. Never claim tests pass without running them.
@@ -40,9 +42,10 @@ Read this first — it is the only place that says what actually exists.
 | `src/handlers/` | **Built.** `HandlerDefinition`, the `submit_ojt_hours` handler, and the registry (`resolveHandler`, `handlerNames`, `DEFAULT_HANDLER`). |
 | `src/engine/menuMode.ts` | **Built.** The keyword/numeric fallback used when the interpreter is down. |
 | `src/engine/handleMessage.ts` | **Built.** The nine-step lifecycle, against the five ports and nothing else. |
-| `src/adapters/llm/` | **Built.** `buildInterpretTool()` and `OpenRouterInterpreter` (`openai/gpt-4o-mini` via OpenRouter, forced tool choice). The live path is unverified — no one has run it against the real API yet. |
+| `src/adapters/llm/` | **Built and verified live.** `buildInterpretTool()` and `OpenRouterInterpreter` (`openai/gpt-4o-mini` via OpenRouter, forced tool choice). All six golden evals pass against the real model. |
 | `src/local/` | **Built.** `demo.ts` holds everything that decides output (and is tested); `index.ts` is readline only. |
-| `test/` | **Built.** 199 tests, plus 6 live golden-eval tests that run only with `OPENROUTER_API_KEY`. |
+| `src/config/env.ts` | **Built.** Loads `.env` / `.env.local` / `local.env` — Node does not do this on its own. |
+| `test/` | **Built.** 199 offline tests, plus 6 live golden evals that run when a key is present. |
 
 Cloud transport (Firestore, Twilio, gateway, Cloud Tasks) is specified but deliberately never built — see **Deferred by design** below.
 

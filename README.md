@@ -143,6 +143,7 @@ Every step is merged. Each was independently runnable and testable; no credentia
 ```bash
 npm install
 npm test          # 199 tests, no credentials or network needed
+                  # (with a key present, 6 live evals run too)
 npm run typecheck # tsc --noEmit, strict
 npm run dev       # the interactive demo
 ```
@@ -171,7 +172,7 @@ bot> ✓ Submitted for approval. Your supervisor will be notified.
 
 ### With an API key
 
-Copy `.env.example` to `.env` (git-ignored) and add an [OpenRouter](https://openrouter.ai/keys) key. Free text now works — `"log 8 hrs panel wiring yesterday"` fills every slot in one message and goes straight to the confirmation, with no special case in the state machine.
+Copy `.env.example` to `.env` (or `.env.local` — both git-ignored, both loaded) and add an [OpenRouter](https://openrouter.ai/keys) key. Free text now works — `"log 8 hrs panel wiring yesterday"` fills every slot in one message and goes straight to the confirmation, with no special case in the state machine.
 
 Three meta-commands make the internals visible while you drive it:
 
