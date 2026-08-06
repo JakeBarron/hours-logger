@@ -195,6 +195,18 @@ describe("step 8 — the reply", () => {
     expect(lastReply(h.responder)).not.toContain("you're enrolled");
   });
 
+  test("does not greet again when two messages land in the same millisecond", async () => {
+    // The local demo runs fast enough to do exactly this, and an earlier
+    // implementation (conversationEpoch === now) greeted on every turn that
+    // shared the creation instant.
+    const h = harness();
+    await handleMessage(h.deps, task("I need to log my hours", NOW));
+
+    await handleMessage(h.deps, task("2", NOW));
+
+    expect(lastReply(h.responder)).not.toContain("you're enrolled");
+  });
+
   test("sends to the apprentice's own number", async () => {
     const h = harness();
 
